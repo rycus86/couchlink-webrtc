@@ -859,6 +859,11 @@
         </button>
       </div>
 
+      <label style="display:flex; align-items:flex-start; gap:9px; font-size:0.8rem; color:var(--ink-muted); cursor:pointer; padding:4px 2px;">
+        <input id="useStunCheckbox" type="checkbox" checked onchange="toggleStunPref(this.checked)" style="width:18px; height:18px; margin-top:1px; accent-color:var(--teal); flex-shrink:0;" />
+        <span><strong>STUN assist (recommended)</strong> — uses free Google STUN only to discover addresses when local mDNS is blocked. Game traffic stays direct P2P with zero backend.</span>
+      </label>
+
       <div id="httpNotice" class="notice hidden">
         <strong>Camera note:</strong> This page is opened over <span class="mono" id="protoText"></span>. Phone browsers require <strong>HTTPS</strong> for the QR camera scanner. You can still test right now using <em>Copy / Paste Code</em>, or host this single file on GitHub Pages / Netlify for free HTTPS.
       </div>
@@ -913,6 +918,8 @@
           <button class="btn btn-secondary btn-sm" onclick="submitManualCode()">Submit Code</button>
         </div>
       </details>
+
+      <div id="handshakeDiag" class="small mono hidden" style="text-align:center; padding:6px 10px; background:var(--bg); border-radius:10px; border:1px solid var(--border);"></div>
 
       <div id="handshakeError" class="notice notice-err hidden"></div>
 
@@ -1139,6 +1146,12 @@
 
       renderColorPicker();
       renderGameSelector();
+
+      const stunBox = document.getElementById('useStunCheckbox');
+      if (stunBox) {
+        const storedStun = localStorage.getItem('couchlink_stun');
+        stunBox.checked = storedStun === null ? true : storedStun === '1';
+      }
 
       // Detect insecure HTTP context (camera blocked on mobile phones over plain HTTP)
       if (!window.isSecureContext && location.protocol !== 'file:') {
@@ -1635,22 +1648,71 @@
       await hostCreateOffer();
     }
 
+    function getIceConfig() {
+      const stored = localStorage.getItem('couchlink_stun');
+      const useStun = stored === null ? true : stored === '1';
+      return {
+        iceServers: useStun
+          ? [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }]
+          : []
+      };
+    }
+
+    function toggleStunPref(checked) {
+      localStorage.setItem('couchlink_stun', checked ? '1' : '0');
+    }
+
+    function summarizeCandidates(sdp) {
+      if (!sdp) return 'no SDP';
+      const lines = sdp.split(/\r?\n/).filter(l => l.startsWith('a=candidate:'));
+      let hostMdns = 0, hostIp = 0, srflx = 0, relay = 0;
+      for (const l of lines) {
+        if (l.includes(' typ host')) {
+          if (l.includes('.local')) hostMdns++;
+          else hostIp++;
+        } else if (l.includes(' typ srflx')) {
+          srflx++;
+        } else if (l.includes(' typ relay')) {
+          relay++;
+        }
+      }
+      const parts = [];
+      if (hostIp) parts.push(`${hostIp} host(IP)`);
+      if (hostMdns) parts.push(`${hostMdns} host(mDNS)`);
+      if (srflx) parts.push(`${srflx} srflx(STUN)`);
+      if (relay) parts.push(`${relay} relay`);
+      return parts.length ? parts.join(', ') : '0 candidates';
+    }
+
+    function setHandshakeDiag(text) {
+      const el = document.getElementById('handshakeDiag');
+      if (!el) return;
+      if (!text) { el.classList.add('hidden'); el.textContent = ''; return; }
+      el.textContent = text;
+      el.classList.remove('hidden');
+    }
+
     async function hostCreateOffer() {
       stopScanner();
       showHandshakeError('');
+      setHandshakeDiag('');
       document.getElementById('manualInput').value = '';
       document.getElementById('manualDetails').open = false;
       document.getElementById('qrSection').classList.add('hidden');
       document.getElementById('scanSection').classList.add('hidden');
       document.getElementById('handshakeTitle').textContent = 'Creating Offer QR…';
-      document.getElementById('handshakeStatus').textContent = 'Gathering local Wi-Fi candidates (no STUN/TURN)…';
+      const iceCfg = getIceConfig();
+      const usingStun = iceCfg.iceServers.length > 0;
+      document.getElementById('handshakeStatus').textContent = usingStun
+        ? 'Gathering local Wi-Fi + STUN candidates…'
+        : 'Gathering local Wi-Fi candidates (strict LAN)…';
       setHandshakeSteps(1);
       showView('viewHandshake');
 
       if (pendingPeer) { try { pendingPeer.pc.close(); } catch (_) {} pendingPeer = null; }
 
       const peerId = 'g_' + Math.random().toString(36).slice(2, 8);
-      const pc = new RTCPeerConnection({ iceServers: [] });
+      const pc = new RTCPeerConnection(iceCfg);
       const dc = pc.createDataChannel('game', { ordered: true });
       pendingPeer = { id: peerId, pc, dc, name: 'Joining…', color: COLORS[(peers.size + 1) % COLORS.length], rtt: null, score: 0 };
 
@@ -1659,12 +1721,13 @@
       try {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        await waitForIce(pc, 2500);
+        await waitForIce(pc, 4000);
         const packed = await packSignal(pc.localDescription);
 
         showQRCode(packed);
+        setHandshakeDiag(`Offer: ${summarizeCandidates(pc.localDescription.sdp)}`);
         document.getElementById('handshakeTitle').textContent = 'Step 1: Guest scans this QR';
-        document.getElementById('handshakeStatus').textContent = 'Once the guest shows their Answer QR, tap "Scan Peer\'s QR Code" below.';
+        document.getElementById('handshakeStatus').textContent = 'Once the guest shows their Answer QR, tap "Scan QR Camera" below.';
         document.getElementById('scanSection').classList.remove('hidden');
       } catch (err) {
         showHandshakeError('Failed to create WebRTC offer: ' + err.message);
@@ -1672,9 +1735,19 @@
     }
 
     function setupHostPeerEvents(peer) {
-      peer.pc.onconnectionstatechange = () => {
+      const updateHostHandshakeState = () => {
         updateDiagnostics();
-        if (peer.pc.connectionState === 'disconnected' || peer.pc.connectionState === 'failed' || peer.pc.connectionState === 'closed') {
+        const cs = peer.pc.connectionState;
+        const ics = peer.pc.iceConnectionState;
+        if (pendingPeer && pendingPeer.id === peer.id) {
+          setHandshakeDiag(`ICE: ${ics} · Conn: ${cs} · Offer: ${summarizeCandidates(peer.pc.localDescription && peer.pc.localDescription.sdp)}`);
+          if (cs === 'failed' || ics === 'failed') {
+            document.getElementById('handshakeTitle').textContent = 'Connection failed';
+            document.getElementById('handshakeStatus').textContent = 'ICE could not reach the guest phone.';
+            showHandshakeError('ICE failed. Ensure both phones have STUN assist enabled and are NOT on a guest Wi-Fi with client isolation (or try a phone hotspot).');
+          }
+        }
+        if (cs === 'disconnected' || cs === 'failed' || cs === 'closed') {
           if (peers.has(peer.id)) {
             const leftName = peer.name;
             peers.delete(peer.id);
@@ -1686,6 +1759,8 @@
           }
         }
       };
+      peer.pc.onconnectionstatechange = updateHostHandshakeState;
+      peer.pc.oniceconnectionstatechange = updateHostHandshakeState;
 
       peer.dc.onopen = () => {
         if (pendingPeer && pendingPeer.id === peer.id) {
@@ -1797,6 +1872,7 @@
       document.getElementById('modeSubtitle').textContent = 'Guest · Local Wi-Fi WebRTC';
       stopScanner();
       showHandshakeError('');
+      setHandshakeDiag('');
       document.getElementById('manualInput').value = '';
       document.getElementById('manualDetails').open = false;
       document.getElementById('qrSection').classList.add('hidden');
@@ -1819,17 +1895,33 @@
           setHandshakeSteps(2);
 
           if (hostPc) { try { hostPc.close(); } catch (_) {} }
-          hostPc = new RTCPeerConnection({ iceServers: [] });
-          hostPc.onconnectionstatechange = updateDiagnostics;
+          const guestIceCfg = getIceConfig();
+          hostPc = new RTCPeerConnection(guestIceCfg);
+          const updateGuestState = () => {
+            updateDiagnostics();
+            if (!document.getElementById('viewHandshake').classList.contains('hidden')) {
+              const ics = hostPc.iceConnectionState;
+              const cs = hostPc.connectionState;
+              setHandshakeDiag(`ICE: ${ics} · Conn: ${cs} · Answer: ${summarizeCandidates(hostPc.localDescription && hostPc.localDescription.sdp)}`);
+              if (cs === 'failed' || ics === 'failed') {
+                document.getElementById('handshakeTitle').textContent = 'Connection failed';
+                document.getElementById('handshakeStatus').textContent = 'ICE could not reach the host phone.';
+                showHandshakeError('ICE failed. Ensure both phones have STUN assist enabled and are NOT on a guest Wi-Fi with client isolation (or try a phone hotspot).');
+              }
+            }
+          };
+          hostPc.onconnectionstatechange = updateGuestState;
+          hostPc.oniceconnectionstatechange = updateGuestState;
           hostPc.ondatachannel = ev => setupGuestChannel(ev.channel);
 
           await hostPc.setRemoteDescription(desc);
           const answer = await hostPc.createAnswer();
           await hostPc.setLocalDescription(answer);
-          await waitForIce(hostPc, 2500);
+          await waitForIce(hostPc, 4000);
           const packed = await packSignal(hostPc.localDescription);
 
           showQRCode(packed);
+          setHandshakeDiag(`Answer: ${summarizeCandidates(hostPc.localDescription.sdp)}`);
           document.getElementById('scanSection').classList.add('hidden');
           document.getElementById('handshakeTitle').textContent = 'Step 2: Show Answer QR to Host';
           document.getElementById('handshakeStatus').textContent = 'Have the host scan this code to finish connecting.';
@@ -1840,7 +1932,8 @@
           }
           setHandshakeSteps(2);
           document.getElementById('handshakeTitle').textContent = 'Connecting…';
-          document.getElementById('handshakeStatus').textContent = 'Establishing direct local Wi-Fi DataChannel…';
+          document.getElementById('handshakeStatus').textContent = 'Establishing direct P2P DataChannel…';
+          setHandshakeDiag(`Remote answer: ${summarizeCandidates(desc.sdp)}`);
           await pendingPeer.pc.setRemoteDescription(desc);
         } else {
           showHandshakeError(`Expected ${mode === 'guest' ? 'an Offer' : 'an Answer'} code, got "${desc.type}".`);
