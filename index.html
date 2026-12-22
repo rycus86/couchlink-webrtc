@@ -9,9 +9,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <!-- Lightweight QR generator & scanner (can be inlined for 100% offline use) -->
+  <!-- Lightweight QR generator & decoder fallback (native BarcodeDetector used when available) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" defer></script>
   <style>
     :root {
       --bg: #FAF6F0;
@@ -402,14 +402,31 @@
     }
 
     .scanner-box {
+      position: relative;
       width: 100%;
+      aspect-ratio: 4 / 3;
+      min-height: 240px;
       border-radius: 14px;
       overflow: hidden;
       border: 2px solid var(--border);
       background: #111;
     }
 
-    .scanner-box:empty { display: none; }
+    #scanVideo {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .scan-reticle {
+      position: absolute;
+      inset: 16%;
+      border: 2.5px solid rgba(255, 255, 255, 0.85);
+      border-radius: 16px;
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.28);
+      pointer-events: none;
+    }
 
     /* Details / Manual Copy-Paste */
     details.manual-box {
@@ -871,10 +888,21 @@
 
       <!-- QR Scanner Area -->
       <div id="scanSection" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
-        <button class="btn btn-teal" id="scanToggleBtn" onclick="toggleScanner()">
-          Scan Peer's QR Code
-        </button>
-        <div id="reader" class="scanner-box"></div>
+        <div class="btn-row">
+          <button class="btn btn-teal" id="scanToggleBtn" onclick="toggleScanner()">
+            Scan QR Camera
+          </button>
+          <button class="btn btn-secondary btn-sm" type="button" onclick="document.getElementById('qrPhotoInput').click()" style="width:auto; white-space:nowrap;">
+            Photo
+          </button>
+        </div>
+        <input id="qrPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" onchange="scanPhotoFile(this)" />
+        <div id="scannerWrap" class="scanner-box hidden">
+          <video id="scanVideo" playsinline autoplay muted></video>
+          <div class="scan-reticle" aria-hidden="true"></div>
+          <canvas id="scanCanvas" class="hidden"></canvas>
+        </div>
+        <div id="scanStatus" class="small mono hidden" style="text-align:center;"></div>
       </div>
 
       <!-- Manual Paste Fallback -->
@@ -1068,9 +1096,12 @@
     let roster = []; // [{ id, name, color, score, rtt, isHost, isBot }]
 
     // QR / Scanner
-    let html5QrCode = null;
+    let scanStream = null;
+    let scanRaf = null;
+    let barcodeDetector = null;
     let currentCode = '';
     let scannerRunning = false;
+    let lastScanAttempt = 0;
 
     // Game runtime state
     let activeGame = null;
@@ -1381,54 +1412,204 @@
     }
 
     // =========================================================================
-    // QR CAMERA SCANNER
+    // QR CAMERA SCANNER (native getUserMedia + BarcodeDetector / jsQR fallback)
     // =========================================================================
+    function setScanStatus(msg) {
+      const el = document.getElementById('scanStatus');
+      if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
     function toggleScanner() {
       if (scannerRunning) stopScanner();
       else startScanner();
     }
 
-    function startScanner() {
+    async function getDetector() {
+      if (barcodeDetector) return barcodeDetector;
+      if ('BarcodeDetector' in window) {
+        try {
+          const formats = await BarcodeDetector.getSupportedFormats();
+          if (formats && formats.includes('qr_code')) {
+            barcodeDetector = new BarcodeDetector({ formats: ['qr_code'] });
+            return barcodeDetector;
+          }
+        } catch (_) {}
+      }
+      return null;
+    }
+
+    async function startScanner() {
       showHandshakeError('');
-      if (typeof Html5Qrcode === 'undefined') {
-        showHandshakeError('QR scanner library unavailable offline. Use "Or paste code manually" below.');
-        document.getElementById('manualDetails').open = true;
-        return;
-      }
       if (!window.isSecureContext) {
-        showHandshakeError('Camera requires HTTPS on phones. Use "Or paste code manually" below.');
+        showHandshakeError('Camera requires HTTPS on phones. Use "Photo" or "Or paste code manually" below.');
         document.getElementById('manualDetails').open = true;
         return;
       }
-      if (html5QrCode) return;
-      html5QrCode = new Html5Qrcode('reader');
-      scannerRunning = true;
-      document.getElementById('scanToggleBtn').textContent = 'Stop Camera';
-      html5QrCode.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 220, height: 220 } },
-        decodedText => handleSignalCode(decodedText),
-        () => {}
-      ).catch(err => {
-        scannerRunning = false;
-        html5QrCode = null;
-        document.getElementById('scanToggleBtn').textContent = "Scan Peer's QR Code";
-        showHandshakeError('Camera error: ' + err + '. Try pasting the code manually.');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showHandshakeError('This browser does not expose camera access. Use "Photo" or paste the code manually.');
         document.getElementById('manualDetails').open = true;
-      });
+        return;
+      }
+
+      const wrap = document.getElementById('scannerWrap');
+      const video = document.getElementById('scanVideo');
+      const btn = document.getElementById('scanToggleBtn');
+
+      wrap.classList.remove('hidden');
+      btn.textContent = 'Stop Camera';
+      scannerRunning = true;
+      setScanStatus('Starting camera…');
+
+      try {
+        // Try rear camera first, fall back to any available camera
+        try {
+          scanStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+          });
+        } catch (_) {
+          scanStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+
+        if (!scannerRunning) {
+          scanStream.getTracks().forEach(t => t.stop());
+          scanStream = null;
+          return;
+        }
+
+        video.setAttribute('playsinline', '');
+        video.muted = true;
+        video.srcObject = scanStream;
+        await video.play();
+
+        const detector = await getDetector();
+        const engineLabel = detector ? 'BarcodeDetector' : (typeof jsQR !== 'undefined' ? 'jsQR' : 'none');
+
+        if (engineLabel === 'none') {
+          showHandshakeError('QR decoder unavailable (offline?). Try "Photo" or paste the code manually.');
+          document.getElementById('manualDetails').open = true;
+          stopScanner();
+          return;
+        }
+
+        const updateSizeLabel = () => {
+          if (video.videoWidth > 0) {
+            setScanStatus(`Camera active (${video.videoWidth}×${video.videoHeight}) · ${engineLabel}`);
+          }
+        };
+        video.onloadedmetadata = updateSizeLabel;
+        updateSizeLabel();
+
+        const canvas = document.getElementById('scanCanvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+        const tick = async (now) => {
+          if (!scannerRunning) return;
+          if (video.readyState >= 2 && video.videoWidth > 0 && now - lastScanAttempt > 140) {
+            lastScanAttempt = now;
+            try {
+              if (detector) {
+                const codes = await detector.detect(video);
+                if (codes && codes.length > 0 && codes[0].rawValue) {
+                  handleSignalCode(codes[0].rawValue);
+                  return;
+                }
+              } else if (typeof jsQR !== 'undefined') {
+                const targetW = Math.min(video.videoWidth, 640);
+                const scale = targetW / video.videoWidth;
+                const targetH = Math.floor(video.videoHeight * scale);
+                canvas.width = targetW;
+                canvas.height = targetH;
+                ctx.drawImage(video, 0, 0, targetW, targetH);
+                const imgData = ctx.getImageData(0, 0, targetW, targetH);
+                const result = jsQR(imgData.data, targetW, targetH, { inversionAttempts: 'dontInvert' });
+                if (result && result.data) {
+                  handleSignalCode(result.data);
+                  return;
+                }
+              }
+            } catch (_) {
+              // Ignore single-frame decode errors and keep scanning
+            }
+          }
+          scanRaf = requestAnimationFrame(tick);
+        };
+        scanRaf = requestAnimationFrame(tick);
+      } catch (err) {
+        const msg = (err && err.name ? `${err.name}: ` : '') + (err && err.message ? err.message : err);
+        stopScanner();
+        showHandshakeError('Camera error — ' + msg + '. Try "Photo" or paste the code manually.');
+        document.getElementById('manualDetails').open = true;
+      }
     }
 
     function stopScanner() {
-      if (!html5QrCode) {
-        scannerRunning = false;
-        document.getElementById('scanToggleBtn').textContent = "Scan Peer's QR Code";
-        return;
-      }
-      const ref = html5QrCode;
-      html5QrCode = null;
       scannerRunning = false;
-      document.getElementById('scanToggleBtn').textContent = "Scan Peer's QR Code";
-      ref.stop().then(() => ref.clear()).catch(() => {});
+      if (scanRaf) { cancelAnimationFrame(scanRaf); scanRaf = null; }
+      if (scanStream) {
+        scanStream.getTracks().forEach(t => t.stop());
+        scanStream = null;
+      }
+      const video = document.getElementById('scanVideo');
+      if (video) video.srcObject = null;
+      const wrap = document.getElementById('scannerWrap');
+      if (wrap) wrap.classList.add('hidden');
+      const btn = document.getElementById('scanToggleBtn');
+      if (btn) btn.textContent = 'Scan QR Camera';
+      setScanStatus('');
+    }
+
+    async function scanPhotoFile(input) {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      showHandshakeError('');
+      setScanStatus('Decoding QR from photo…');
+      try {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = url;
+        });
+        URL.revokeObjectURL(url);
+
+        const detector = await getDetector();
+        if (detector) {
+          const codes = await detector.detect(img);
+          if (codes && codes.length > 0 && codes[0].rawValue) {
+            setScanStatus('');
+            handleSignalCode(codes[0].rawValue);
+            return;
+          }
+        }
+        if (typeof jsQR !== 'undefined') {
+          const maxSide = 1200;
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const w = Math.floor(img.width * scale);
+          const h = Math.floor(img.height * scale);
+          const canvas = document.getElementById('scanCanvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.drawImage(img, 0, 0, w, h);
+          const data = ctx.getImageData(0, 0, w, h);
+          const result = jsQR(data.data, w, h, { inversionAttempts: 'attemptBoth' });
+          if (result && result.data) {
+            setScanStatus('');
+            handleSignalCode(result.data);
+            return;
+          }
+        }
+        setScanStatus('');
+        showHandshakeError('Could not find a QR code in that photo. Try getting closer with good lighting, or paste the code.');
+      } catch (err) {
+        setScanStatus('');
+        showHandshakeError('Photo decode error: ' + err.message);
+      }
     }
 
     function submitManualCode() {
