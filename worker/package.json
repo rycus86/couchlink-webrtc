@@ -1,0 +1,13 @@
+{
+  "name": "couchlink-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Free-tier Cloudflare Workers + SQLite Durable Objects WebSocket room relay for CouchLink.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
