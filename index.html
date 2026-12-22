@@ -1310,8 +1310,21 @@
       return bytes;
     }
 
+    function filterSdpCandidates(sdp) {
+      if (!sdp) return sdp;
+      return sdp.split(/\r?\n/).filter(line => {
+        if (!line.startsWith('a=candidate:')) return true;
+        // Drop dummy TCP active port 9 candidates (never directly connectable)
+        if (/\btcp\b/i.test(line) && /\btcptype active\b/i.test(line)) return false;
+        // Drop Android 464XLAT cellular interface (192.0.0.4) — not reachable across phones
+        if (/\b192\.0\.0\.4\b/.test(line)) return false;
+        return true;
+      }).join('\r\n');
+    }
+
     async function packSignal(desc) {
-      const json = JSON.stringify({ t: desc.type[0], s: desc.sdp });
+      const cleanSdp = filterSdpCandidates(desc.sdp);
+      const json = JSON.stringify({ t: desc.type[0], s: cleanSdp });
       if (typeof CompressionStream !== 'undefined') {
         try {
           const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'));
@@ -1716,6 +1729,21 @@
       });
     }
 
+    let iceEventLog = [];
+    let iceStartAt = 0;
+
+    function resetIceLog() {
+      iceStartAt = Date.now();
+      iceEventLog = [];
+    }
+
+    function logIceEvent(msg) {
+      if (!iceStartAt) iceStartAt = Date.now();
+      const dt = ((Date.now() - iceStartAt) / 1000).toFixed(1);
+      iceEventLog.push(`+${dt}s ${msg}`);
+      if (iceEventLog.length > 20) iceEventLog.shift();
+    }
+
     async function refreshDebugPanel(pc, dc) {
       const details = document.getElementById('handshakeDebugDetails');
       const box = document.getElementById('handshakeDebugText');
@@ -1725,6 +1753,9 @@
       const lines = [
         `role=${mode} | iceGather=${pc.iceGatheringState} | iceConn=${pc.iceConnectionState} | conn=${pc.connectionState} | sig=${pc.signalingState} | dc=${dc ? dc.readyState : 'none'}`,
         `ua=${navigator.userAgent}`,
+        '',
+        '--- EVENTS ---',
+        ...(iceEventLog.length ? iceEventLog : ['(none)']),
         '',
         '--- LOCAL CANDIDATES ---',
         ...extractCandidateLines(pc.localDescription && pc.localDescription.sdp),
@@ -1773,6 +1804,8 @@
       stopScanner();
       showHandshakeError('');
       setHandshakeDiag('');
+      resetIceLog();
+      logIceEvent('hostCreateOffer start');
       const dbg = document.getElementById('handshakeDebugDetails');
       if (dbg) { dbg.classList.add('hidden'); dbg.open = false; }
       document.getElementById('manualInput').value = '';
@@ -1800,16 +1833,19 @@
       try {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
+        logIceEvent(`setLocalDesc(offer) gather=${pc.iceGatheringState}`);
         await waitForIce(pc, 4000);
+        logIceEvent(`waitForIce done gather=${pc.iceGatheringState}`);
         const packed = await packSignal(pc.localDescription);
 
         showQRCode(packed);
-        setHandshakeDiag(`Offer: ${summarizeCandidates(pc.localDescription.sdp)}`);
+        setHandshakeDiag(`Offer: ${summarizeCandidates(filterSdpCandidates(pc.localDescription.sdp))}`);
         refreshDebugPanel(pc, dc);
         document.getElementById('handshakeTitle').textContent = 'Step 1: Guest scans this QR';
         document.getElementById('handshakeStatus').textContent = 'Once the guest shows their Answer QR, tap "Scan QR Camera" below.';
         document.getElementById('scanSection').classList.remove('hidden');
       } catch (err) {
+        logIceEvent(`offer error: ${err.message}`);
         showHandshakeError('Failed to create WebRTC offer: ' + err.message);
       }
     }
@@ -1819,6 +1855,7 @@
         updateDiagnostics();
         const cs = peer.pc.connectionState;
         const ics = peer.pc.iceConnectionState;
+        logIceEvent(`iceConn=${ics} conn=${cs} gather=${peer.pc.iceGatheringState}`);
         if (pendingPeer && pendingPeer.id === peer.id) {
           setHandshakeDiag(`ICE: ${ics} · Conn: ${cs} · Offer: ${summarizeCandidates(peer.pc.localDescription && peer.pc.localDescription.sdp)}`);
           refreshDebugPanel(peer.pc, peer.dc);
@@ -2019,8 +2056,12 @@
           document.getElementById('handshakeTitle').textContent = 'Connecting…';
           document.getElementById('handshakeStatus').textContent = 'Establishing direct P2P DataChannel…';
           setHandshakeDiag(`Remote answer: ${summarizeCandidates(desc.sdp)}`);
+          logIceEvent('host setRemoteDesc(answer)');
           await pendingPeer.pc.setRemoteDescription(desc);
           refreshDebugPanel(pendingPeer.pc, pendingPeer.dc);
+          const refPeer = pendingPeer;
+          setTimeout(() => { if (refPeer && refPeer.pc) refreshDebugPanel(refPeer.pc, refPeer.dc); }, 2000);
+          setTimeout(() => { if (refPeer && refPeer.pc) refreshDebugPanel(refPeer.pc, refPeer.dc); }, 5000);
         } else {
           showHandshakeError(`Expected ${mode === 'guest' ? 'an Offer' : 'an Answer'} code, got "${desc.type}".`);
         }
