@@ -1,0 +1,2290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="description" content="Serverless local Wi-Fi multiplayer family party games using WebRTC DataChannels and QR code signaling. No backend required." />
+  <title>CouchLink — Local Family Party Games (WebRTC)</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23E85D4A'/%3E%3Ctext x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-family='sans-serif' font-weight='700' font-size='28' fill='white'%3ECL%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- Lightweight QR generator & scanner (can be inlined for 100% offline use) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+  <style>
+    :root {
+      --bg: #FAF6F0;
+      --bg-subtle: #F2EBE0;
+      --surface: #FFFFFF;
+      --ink: #1E2421;
+      --ink-muted: #5C6560;
+      --border: #E4DACB;
+      --shadow-sm: 0 2px 6px rgba(30, 36, 33, 0.06);
+      --shadow-md: 0 8px 24px rgba(30, 36, 33, 0.08);
+      --shadow-lg: 0 14px 36px rgba(30, 36, 33, 0.12);
+
+      --coral: #E85D4A;
+      --coral-dark: #C94433;
+      --teal: #1E9E89;
+      --teal-dark: #157B6A;
+      --marigold: #E59F14;
+      --cobalt: #3B6FD4;
+      --berry: #8C4E9B;
+      --sage: #4B9A58;
+
+      --radius-sm: 10px;
+      --radius-md: 16px;
+      --radius-lg: 24px;
+      --font-display: 'Fredoka', system-ui, -apple-system, sans-serif;
+      --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-body);
+      min-height: 100dvh;
+      overflow-x: hidden;
+    }
+
+    body {
+      background-image:
+        radial-gradient(circle at 12% 8%, rgba(232, 93, 74, 0.08), transparent 32%),
+        radial-gradient(circle at 88% 12%, rgba(30, 158, 137, 0.09), transparent 30%),
+        radial-gradient(circle at 50% 95%, rgba(229, 159, 20, 0.08), transparent 35%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 500px;
+      padding: 16px 16px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      flex: 1;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 4px 2px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 13px;
+      background: linear-gradient(135deg, var(--coral), #F28357);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 700;
+      box-shadow: 0 4px 12px rgba(232, 93, 74, 0.28);
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+
+    .brand-sub {
+      font-size: 0.72rem;
+      color: var(--ink-muted);
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      font-size: 1rem;
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+
+    .icon-btn:active { transform: scale(0.93); }
+    .icon-btn:hover { background: var(--bg-subtle); }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card-tight {
+      padding: 14px 16px;
+      gap: 10px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.2rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .muted {
+      color: var(--ink-muted);
+      font-size: 0.88rem;
+      line-height: 1.45;
+      margin: 0;
+    }
+
+    .small {
+      font-size: 0.78rem;
+      color: var(--ink-muted);
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+    }
+
+    /* Hidden utility */
+    .hidden { display: none !important; }
+
+    /* Form Controls */
+    .field-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 6px;
+      display: block;
+    }
+
+    input[type="text"], textarea {
+      width: 100%;
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-body);
+      font-size: 1rem;
+      padding: 11px 13px;
+      outline: none;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    input[type="text"]:focus, textarea:focus {
+      border-color: var(--teal);
+      background: #fff;
+    }
+
+    textarea {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      min-height: 76px;
+      resize: vertical;
+      word-break: break-all;
+    }
+
+    /* Avatar Color Picker */
+    .color-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .color-swatch {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 3px solid transparent;
+      cursor: pointer;
+      transition: transform 0.14s ease, box-shadow 0.14s ease;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.12);
+    }
+
+    .color-swatch.selected {
+      border-color: var(--ink);
+      transform: scale(1.12);
+      box-shadow: 0 0 0 2px #fff inset, 0 3px 8px rgba(0,0,0,0.18);
+    }
+
+    /* Buttons */
+    .btn {
+      appearance: none;
+      border: none;
+      border-radius: 14px;
+      padding: 13px 18px;
+      font-family: var(--font-display);
+      font-size: 1.02rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
+      min-height: 48px;
+      width: 100%;
+    }
+
+    .btn:active { transform: translateY(2px) scale(0.985); }
+    .btn:disabled { opacity: 0.52; cursor: not-allowed; transform: none; }
+
+    .btn-primary {
+      background: var(--coral);
+      color: #fff;
+      box-shadow: 0 4px 0 var(--coral-dark), 0 6px 16px rgba(232, 93, 74, 0.25);
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.04); }
+    .btn-primary:active:not(:disabled) { box-shadow: 0 1px 0 var(--coral-dark); }
+
+    .btn-teal {
+      background: var(--teal);
+      color: #fff;
+      box-shadow: 0 4px 0 var(--teal-dark), 0 6px 16px rgba(30, 158, 137, 0.22);
+    }
+    .btn-teal:hover:not(:disabled) { filter: brightness(1.04); }
+    .btn-teal:active:not(:disabled) { box-shadow: 0 1px 0 var(--teal-dark); }
+
+    .btn-secondary {
+      background: var(--bg-subtle);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      box-shadow: 0 2px 0 #DDD1BF;
+    }
+    .btn-secondary:hover:not(:disabled) { background: #EAE1D3; }
+    .btn-secondary:active:not(:disabled) { box-shadow: none; }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--ink-muted);
+      font-family: var(--font-body);
+      font-size: 0.88rem;
+      font-weight: 600;
+      min-height: 40px;
+      padding: 8px 12px;
+    }
+    .btn-ghost:hover { color: var(--ink); background: rgba(0,0,0,0.04); }
+
+    .btn-sm {
+      min-height: 36px;
+      padding: 6px 12px;
+      font-size: 0.86rem;
+      border-radius: 10px;
+      width: auto;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+    }
+    .btn-row > .btn { flex: 1; }
+
+    /* Stepper */
+    .steps {
+      display: flex;
+      gap: 6px;
+    }
+    .step-pill {
+      flex: 1;
+      text-align: center;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--ink-muted);
+    }
+    .step-pill.active {
+      background: var(--ink);
+      color: #fff;
+    }
+    .step-pill.done {
+      background: rgba(30, 158, 137, 0.16);
+      color: var(--teal-dark);
+    }
+
+    /* Notice Banner */
+    .notice {
+      background: #FFF6E3;
+      border: 1px solid #F0D59B;
+      color: #6B4D0C;
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-size: 0.8rem;
+      line-height: 1.4;
+    }
+
+    .notice-ok {
+      background: #EAF8F4;
+      border-color: #B4E2D6;
+      color: #125E51;
+    }
+
+    .notice-err {
+      background: #FDECE9;
+      border-color: #F4C0B8;
+      color: #8F2B1E;
+    }
+
+    /* QR Box */
+    .qr-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 0 4px;
+    }
+
+    #qrcode, .qr-target {
+      background: #fff;
+      padding: 14px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 262px;
+      height: 262px;
+      max-width: 100%;
+      overflow: hidden;
+    }
+
+    #qrcode img, #qrcode canvas {
+      display: block !important;
+      width: 232px !important;
+      height: 232px !important;
+      max-width: 100%;
+      flex-shrink: 0;
+    }
+
+    .scanner-box {
+      width: 100%;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 2px solid var(--border);
+      background: #111;
+    }
+
+    .scanner-box:empty { display: none; }
+
+    /* Details / Manual Copy-Paste */
+    details.manual-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      background: var(--bg);
+    }
+
+    details.manual-box summary {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--ink-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    details.manual-box[open] summary {
+      margin-bottom: 10px;
+      color: var(--ink);
+    }
+
+    /* Player Roster */
+    .roster {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .player-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+
+    .avatar {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      color: #fff;
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 0.95rem;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.14);
+    }
+
+    .player-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .player-name {
+      font-weight: 700;
+      font-size: 0.94rem;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tag {
+      font-size: 0.65rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      color: var(--ink-muted);
+    }
+
+    .rtt-badge {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--teal-dark);
+      background: rgba(30, 158, 137, 0.12);
+      padding: 3px 7px;
+      border-radius: 8px;
+    }
+
+    .score-pill {
+      font-family: var(--font-display);
+      font-weight: 700;
+      font-size: 1rem;
+      min-width: 28px;
+      text-align: right;
+    }
+
+    /* Game Selector */
+    .game-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    .game-option {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 2px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s ease, transform 0.12s ease, background 0.15s ease;
+    }
+
+    .game-option:hover { background: var(--bg); }
+    .game-option.selected {
+      border-color: var(--coral);
+      background: #FFF5F3;
+    }
+
+    .game-emoji {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--bg-subtle);
+      display: grid;
+      place-items: center;
+      font-size: 1.35rem;
+      flex-shrink: 0;
+    }
+
+    .game-option.selected .game-emoji {
+      background: rgba(232, 93, 74, 0.14);
+    }
+
+    .game-title {
+      font-family: var(--font-display);
+      font-weight: 600;
+      font-size: 1rem;
+      color: var(--ink);
+    }
+
+    .game-desc {
+      font-size: 0.78rem;
+      color: var(--ink-muted);
+      line-height: 1.3;
+    }
+
+    /* Game Arena */
+    .arena-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .arena-scores {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .mini-score {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .mini-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+    }
+
+    /* Quick Draw Pad */
+    .reaction-pad {
+      width: 100%;
+      min-height: 260px;
+      border-radius: 22px;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 24px;
+      color: #fff;
+      font-family: var(--font-display);
+      text-align: center;
+      user-select: none;
+      transition: transform 0.08s ease, background 0.12s ease;
+      box-shadow: var(--shadow-md);
+    }
+
+    .reaction-pad:active { transform: scale(0.985); }
+    .reaction-pad.wait { background: #C88A14; }
+    .reaction-pad.go { background: #1E9E6E; }
+    .reaction-pad.early { background: #C94433; }
+    .reaction-pad.done { background: #2D3833; }
+
+    .reaction-big {
+      font-size: 2.1rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+
+    .reaction-sub {
+      font-family: var(--font-body);
+      font-size: 0.95rem;
+      opacity: 0.92;
+      font-weight: 600;
+    }
+
+    /* Color Rush & Odd One Out 4x4 Grids */
+    .play-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      max-width: 360px;
+      margin: 0 auto;
+    }
+
+    .tile-btn {
+      border: none;
+      border-radius: 14px;
+      background: var(--bg-subtle);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      font-size: 2rem;
+      transition: transform 0.08s ease, background 0.1s ease;
+      box-shadow: 0 3px 0 rgba(0,0,0,0.08);
+      user-select: none;
+      padding: 0;
+    }
+
+    .tile-btn:active { transform: scale(0.92); }
+    .tile-btn.claimed {
+      box-shadow: 0 3px 0 rgba(0,0,0,0.18), inset 0 2px 0 rgba(255,255,255,0.3);
+    }
+
+    .timer-bar-wrap {
+      height: 10px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      overflow: hidden;
+      width: 100%;
+    }
+
+    .timer-bar {
+      height: 100%;
+      background: var(--coral);
+      transition: width 0.12s linear;
+    }
+
+    /* Shake animation */
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-6px); }
+      75% { transform: translateX(6px); }
+    }
+    .shake { animation: shake 0.25s ease; }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(6px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .pop-in { animation: popIn 0.22s ease; }
+
+    /* Chat & Ping Panel */
+    .chat-log {
+      height: 140px;
+      overflow-y: auto;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.86rem;
+    }
+
+    .chat-msg {
+      line-height: 1.35;
+      word-break: break-word;
+    }
+
+    .chat-msg strong {
+      font-weight: 700;
+    }
+
+    .chat-input-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .chat-input-row input {
+      flex: 1;
+      padding: 9px 12px;
+      font-size: 0.92rem;
+    }
+
+    .chat-input-row .btn {
+      width: auto;
+      min-height: 42px;
+      padding: 8px 14px;
+    }
+
+    /* Divider */
+    .divider {
+      height: 1px;
+      background: var(--border);
+      width: 100%;
+    }
+
+    /* Podium / Game Over */
+    .podium {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .podium-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+
+    .podium-row.winner {
+      background: #FFF6E0;
+      border-color: #EBC96E;
+    }
+
+    .rank-badge {
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      width: 28px;
+      text-align: center;
+    }
+
+    /* Footer Toast */
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ink);
+      color: #fff;
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      box-shadow: var(--shadow-lg);
+      z-index: 50;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(-4px);
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">CL</div>
+        <div>
+          <h1>CouchLink</h1>
+          <div class="brand-sub" id="modeSubtitle">Local Wi-Fi · Serverless WebRTC</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="soundBtn" title="Toggle sound" aria-label="Toggle sound" onclick="toggleSound()">🔊</button>
+        <button class="icon-btn hidden" id="chatToggleBtn" title="Chat & Ping" aria-label="Toggle Chat & Ping" onclick="toggleChatPanel()">💬</button>
+        <button class="icon-btn hidden" id="homeBtn" title="Leave to home" aria-label="Leave to home" onclick="confirmHome()">↩</button>
+      </div>
+    </header>
+
+    <!-- VIEW 1: HOME / ROLE SELECT -->
+    <main id="viewHome" class="card pop-in">
+      <div>
+        <h2 class="section-title">Play together on local Wi-Fi</h2>
+        <p class="muted" style="margin-top:4px;">Direct phone-to-phone WebRTC using QR codes — zero servers, no accounts.</p>
+      </div>
+
+      <div>
+        <label class="field-label" for="playerNameInput">Your nickname</label>
+        <input id="playerNameInput" type="text" maxlength="16" placeholder="e.g. Alex" autocomplete="off" />
+      </div>
+
+      <div>
+        <span class="field-label">Pick your color</span>
+        <div class="color-row" id="colorPicker"></div>
+      </div>
+
+      <div class="divider"></div>
+
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <button id="btnStartHost" class="btn btn-primary" onclick="startHostFlow()">
+          <span>Host a Game</span>
+        </button>
+        <button id="btnStartJoin" class="btn btn-teal" onclick="startGuestFlow()">
+          <span>Join via QR Code</span>
+        </button>
+        <button id="btnSolo" class="btn btn-secondary" onclick="startSoloMode()">
+          <span>Solo Preview (vs 2 Bots)</span>
+        </button>
+      </div>
+
+      <div id="httpNotice" class="notice hidden">
+        <strong>Camera note:</strong> This page is opened over <span class="mono" id="protoText"></span>. Phone browsers require <strong>HTTPS</strong> for the QR camera scanner. You can still test right now using <em>Copy / Paste Code</em>, or host this single file on GitHub Pages / Netlify for free HTTPS.
+      </div>
+    </main>
+
+    <!-- VIEW 2: QR HANDSHAKE (HOST OR GUEST) -->
+    <section id="viewHandshake" class="card hidden pop-in">
+      <div class="steps" id="handshakeSteps">
+        <div class="step-pill active" id="stepPill1">1. Offer</div>
+        <div class="step-pill" id="stepPill2">2. Answer</div>
+        <div class="step-pill" id="stepPill3">3. Connected</div>
+      </div>
+
+      <div>
+        <h2 class="section-title" id="handshakeTitle">Preparing...</h2>
+        <p class="muted" id="handshakeStatus" style="margin-top:4px;">Gathering local network candidates…</p>
+      </div>
+
+      <!-- QR Output Area -->
+      <div id="qrSection" class="qr-wrap hidden">
+        <div id="qrcode"></div>
+        <div class="btn-row" style="width:100%; max-width:280px;">
+          <button class="btn btn-secondary btn-sm" onclick="copyCurrentCode()" id="copyCodeBtn">Copy Code</button>
+          <span class="small mono" id="codeSizeLabel" style="align-self:center;"></span>
+        </div>
+      </div>
+
+      <!-- QR Scanner Area -->
+      <div id="scanSection" class="hidden" style="display:flex; flex-direction:column; gap:10px;">
+        <button class="btn btn-teal" id="scanToggleBtn" onclick="toggleScanner()">
+          Scan Peer's QR Code
+        </button>
+        <div id="reader" class="scanner-box"></div>
+      </div>
+
+      <!-- Manual Paste Fallback -->
+      <details class="manual-box" id="manualDetails">
+        <summary>Or paste code manually</summary>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <textarea id="manualInput" placeholder="Paste compressed WebRTC code here…"></textarea>
+          <button class="btn btn-secondary btn-sm" onclick="submitManualCode()">Submit Code</button>
+        </div>
+      </details>
+
+      <div id="handshakeError" class="notice notice-err hidden"></div>
+
+      <button class="btn btn-ghost" id="handshakeBackBtn" onclick="cancelHandshake()">Cancel</button>
+    </section>
+
+    <!-- VIEW 3: LOBBY -->
+    <section id="viewLobby" class="card hidden pop-in">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+        <div>
+          <h2 class="section-title" id="lobbyTitle">Game Lobby</h2>
+          <p class="muted" id="lobbySub">Waiting for family members…</p>
+        </div>
+        <span class="rtt-badge" id="lobbyConnCount">1 player</span>
+      </div>
+
+      <div class="roster" id="lobbyRoster"></div>
+
+      <div id="hostLobbyControls" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+        <button class="btn btn-teal" id="addPlayerBtn" onclick="hostAddAnotherPlayer()">
+          + Add Another Phone (QR)
+        </button>
+
+        <div class="divider"></div>
+
+        <div>
+          <span class="field-label">Choose a mini-game</span>
+          <div class="game-grid" id="gameSelector"></div>
+        </div>
+
+        <button class="btn btn-primary" id="startGameBtn" onclick="hostStartGame()">
+          Start Game
+        </button>
+      </div>
+
+      <div id="guestLobbyWait" class="hidden notice notice-ok">
+        Connected directly to host over local Wi-Fi! Waiting for the host to start a game.
+      </div>
+    </section>
+
+    <!-- VIEW 4: GAME ARENA -->
+    <section id="viewGame" class="card hidden pop-in">
+      <div class="arena-header">
+        <div>
+          <h2 class="section-title" id="arenaTitle">Quick Draw</h2>
+          <div class="small" id="arenaRound">Round 1 of 5</div>
+        </div>
+        <div class="arena-scores" id="arenaScores"></div>
+      </div>
+
+      <div id="timerWrap" class="timer-bar-wrap hidden">
+        <div id="timerBar" class="timer-bar" style="width:100%;"></div>
+      </div>
+
+      <!-- Quick Draw Container -->
+      <div id="gameQuickDraw" class="hidden">
+        <button id="reactionPad" class="reaction-pad wait" onclick="onReactionTap()">
+          <div class="reaction-big" id="reactionBig">Get ready…</div>
+          <div class="reaction-sub" id="reactionSub">Tap as soon as this turns green</div>
+        </button>
+      </div>
+
+      <!-- Color Rush Container -->
+      <div id="gameColorRush" class="hidden" style="display:flex; flex-direction:column; gap:10px; align-items:center;">
+        <div class="small" id="colorRushHint" style="font-weight:700;">Tap tiles fast to claim them!</div>
+        <div id="colorRushGrid" class="play-grid"></div>
+      </div>
+
+      <!-- Odd One Out Container -->
+      <div id="gameOddOne" class="hidden" style="display:flex; flex-direction:column; gap:10px; align-items:center;">
+        <div class="small" id="oddOneHint" style="font-weight:700;">Tap the emoji that's different!</div>
+        <div id="oddOneGrid" class="play-grid"></div>
+      </div>
+
+      <div id="roundBanner" class="notice notice-ok hidden" style="text-align:center; font-weight:700;"></div>
+
+      <div id="hostArenaControls" class="hidden btn-row">
+        <button class="btn btn-secondary btn-sm" onclick="hostBackToLobby()">Back to Lobby</button>
+      </div>
+    </section>
+
+    <!-- VIEW 5: GAME OVER -->
+    <section id="viewGameOver" class="card hidden pop-in">
+      <div style="text-align:center;">
+        <div style="font-size:2.4rem;" id="winnerEmoji">🏆</div>
+        <h2 class="section-title" id="winnerHeadline" style="font-size:1.5rem;">Game Over!</h2>
+        <p class="muted" id="winnerSub"></p>
+      </div>
+
+      <div class="podium" id="podiumList"></div>
+
+      <div id="hostOverControls" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+        <button class="btn btn-primary" onclick="hostStartGame()">Play Again</button>
+        <button class="btn btn-secondary" onclick="hostBackToLobby()">Pick Another Game</button>
+      </div>
+
+      <div id="guestOverWait" class="hidden notice">
+        Waiting for the host to start the next round…
+      </div>
+    </section>
+
+    <!-- COLLAPSIBLE CHAT & PING TEST PANEL -->
+    <section id="chatPanel" class="card card-tight hidden pop-in">
+      <div style="display:flex; align-items:center; justify-content:space-between;">
+        <span class="field-label" style="margin:0;">DataChannel Chat &amp; Ping Test</span>
+        <span class="mono small" id="diagText">P2P idle</span>
+      </div>
+      <div class="chat-log" id="chatLog"></div>
+      <div class="chat-input-row">
+        <input id="chatInput" type="text" placeholder="Say hi over local Wi-Fi…" onkeydown="if(event.key==='Enter')sendChatMessage()" />
+        <button class="btn btn-teal btn-sm" onclick="sendChatMessage()">Send</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    // =========================================================================
+    // CONSTANTS & GAME CATALOG
+    // =========================================================================
+    const COLORS = [
+      { id: 'coral',    hex: '#E85D4A', label: 'Coral' },
+      { id: 'teal',     hex: '#1E9E89', label: 'Teal' },
+      { id: 'marigold', hex: '#E59F14', label: 'Marigold' },
+      { id: 'cobalt',   hex: '#3B6FD4', label: 'Cobalt' },
+      { id: 'berry',    hex: '#8C4E9B', label: 'Berry' },
+      { id: 'sage',     hex: '#4B9A58', label: 'Sage' }
+    ];
+
+    const GAMES = [
+      {
+        id: 'quickdraw',
+        emoji: '⚡',
+        title: 'Quick Draw',
+        desc: '5 rounds · Wait for green, tap first! Measures exact ms.'
+      },
+      {
+        id: 'colorrush',
+        emoji: '🎨',
+        title: 'Color Rush',
+        desc: '15s frenzy · Tap tiles to paint & steal territory.'
+      },
+      {
+        id: 'oddone',
+        emoji: '👀',
+        title: 'Odd One Out',
+        desc: '5 rounds · Spot the sneaky different emoji first.'
+      }
+    ];
+
+    const ODD_PAIRS = [
+      ['😀', '😃'], ['🐻', '🐼'], ['🍎', '🍅'], ['🌞', '🌻'],
+      ['🐱', '🐯'], ['🍩', '🍪'], ['🐶', '🐺'], ['🍋', '🍐'],
+      ['🐸', '🐢'], ['❤️', '🧡'], ['⭐', '🌟'], ['🎈', '🏮'],
+      ['🍏', '🍐'], ['🦊', '🐱'], ['🐙', '🦑'], ['🚗', '🚕']
+    ];
+
+    // =========================================================================
+    // STATE
+    // =========================================================================
+    let myId = 'p_' + Math.random().toString(36).slice(2, 8);
+    let myName = localStorage.getItem('couchlink_name') || '';
+    let myColor = localStorage.getItem('couchlink_color') || COLORS[0].hex;
+
+    let mode = null; // 'host' | 'guest' | 'solo'
+    let selectedGame = 'quickdraw';
+    let soundOn = true;
+
+    // Host: map of peerId -> { id, name, color, pc, dc, rtt, score, state }
+    const peers = new Map();
+    let pendingPeer = null; // { id, pc, dc } while completing QR handshake
+    let pingTimer = null;
+
+    // Guest: single connection to host
+    let hostPc = null;
+    let hostDc = null;
+    let guestRtt = null;
+
+    // Shared roster snapshot (host is authoritative, solo runs locally)
+    let roster = []; // [{ id, name, color, score, rtt, isHost, isBot }]
+
+    // QR / Scanner
+    let html5QrCode = null;
+    let currentCode = '';
+    let scannerRunning = false;
+
+    // Game runtime state
+    let activeGame = null;
+    let roundNum = 0;
+    let maxRounds = 5;
+    let gameTimers = [];
+    let botTimers = [];
+    let audioCtx = null;
+
+    // Quick Draw state
+    let qdPhase = 'idle'; // 'wait' | 'go' | 'locked' | 'done'
+    let qdGoAt = 0;
+    let qdWinnerId = null;
+
+    // Color Rush state
+    let crBoard = Array(16).fill(null); // playerId or null
+    let crEndsAt = 0;
+
+    // Odd One Out state
+    let oddPair = ODD_PAIRS[0];
+    let oddIndex = 0;
+    let oddLockedUntil = 0;
+    let oddWinnerId = null;
+
+    // =========================================================================
+    // INIT & UI HELPERS
+    // =========================================================================
+    function init() {
+      const nameEl = document.getElementById('playerNameInput');
+      if (myName) nameEl.value = myName;
+      nameEl.addEventListener('input', () => {
+        myName = nameEl.value.trim().slice(0, 16);
+        localStorage.setItem('couchlink_name', myName);
+      });
+
+      renderColorPicker();
+      renderGameSelector();
+
+      // Detect insecure HTTP context (camera blocked on mobile phones over plain HTTP)
+      if (!window.isSecureContext && location.protocol !== 'file:') {
+        document.getElementById('protoText').textContent = location.protocol;
+        document.getElementById('httpNotice').classList.remove('hidden');
+      }
+      if (location.protocol === 'file:') {
+        document.getElementById('protoText').textContent = 'file://';
+        document.getElementById('httpNotice').classList.remove('hidden');
+      }
+    }
+
+    function renderColorPicker() {
+      const row = document.getElementById('colorPicker');
+      row.innerHTML = '';
+      COLORS.forEach(c => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'color-swatch' + (myColor === c.hex ? ' selected' : '');
+        btn.style.background = c.hex;
+        btn.title = c.label;
+        btn.setAttribute('aria-label', c.label);
+        btn.onclick = () => {
+          myColor = c.hex;
+          localStorage.setItem('couchlink_color', myColor);
+          renderColorPicker();
+        };
+        row.appendChild(btn);
+      });
+    }
+
+    function renderGameSelector() {
+      const grid = document.getElementById('gameSelector');
+      grid.innerHTML = '';
+      GAMES.forEach(g => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'game-option' + (selectedGame === g.id ? ' selected' : '');
+        btn.innerHTML = `
+          <div class="game-emoji" aria-hidden="true">${g.emoji}</div>
+          <div>
+            <div class="game-title">${g.title}</div>
+            <div class="game-desc">${g.desc}</div>
+          </div>
+        `;
+        btn.onclick = () => {
+          selectedGame = g.id;
+          renderGameSelector();
+        };
+        grid.appendChild(btn);
+      });
+    }
+
+    function showView(id) {
+      ['viewHome', 'viewHandshake', 'viewLobby', 'viewGame', 'viewGameOver'].forEach(v => {
+        document.getElementById(v).classList.toggle('hidden', v !== id);
+      });
+      const isHome = id === 'viewHome';
+      document.getElementById('homeBtn').classList.toggle('hidden', isHome);
+      document.getElementById('chatToggleBtn').classList.toggle('hidden', isHome || mode === 'solo');
+      if (isHome) document.getElementById('chatPanel').classList.add('hidden');
+    }
+
+    function getDisplayName() {
+      const raw = document.getElementById('playerNameInput').value.trim();
+      myName = raw ? raw.slice(0, 16) : 'Player ' + Math.floor(10 + Math.random() * 89);
+      document.getElementById('playerNameInput').value = myName;
+      localStorage.setItem('couchlink_name', myName);
+      return myName;
+    }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    function toggleSound() {
+      soundOn = !soundOn;
+      document.getElementById('soundBtn').textContent = soundOn ? '🔊' : '🔇';
+      if (soundOn) beep(520, 0.06, 'sine');
+    }
+
+    function beep(freq = 440, dur = 0.1, type = 'triangle') {
+      if (!soundOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    function toggleChatPanel() {
+      document.getElementById('chatPanel').classList.toggle('hidden');
+    }
+
+    function clearTimers() {
+      gameTimers.forEach(id => clearTimeout(id));
+      gameTimers.forEach(id => clearInterval(id));
+      gameTimers = [];
+      botTimers.forEach(id => clearTimeout(id));
+      botTimers.forEach(id => clearInterval(id));
+      botTimers = [];
+    }
+
+    function confirmHome() {
+      stopScanner();
+      clearTimers();
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      peers.forEach(p => { try { p.pc.close(); } catch (_) {} });
+      peers.clear();
+      if (pendingPeer) { try { pendingPeer.pc.close(); } catch (_) {} pendingPeer = null; }
+      if (hostPc) { try { hostPc.close(); } catch (_) {} hostPc = null; hostDc = null; }
+      mode = null;
+      activeGame = null;
+      document.getElementById('modeSubtitle').textContent = 'Local Wi-Fi · Serverless WebRTC';
+      showView('viewHome');
+    }
+
+    // =========================================================================
+    // COMPACT SDP PACK / UNPACK (deflate-raw with graceful fallback)
+    // =========================================================================
+    function bytesToBase64Url(bytes) {
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) {
+        bin += String.fromCharCode(bytes[i]);
+      }
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function base64UrlToBytes(str) {
+      let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    }
+
+    async function packSignal(desc) {
+      const json = JSON.stringify({ t: desc.type[0], s: desc.sdp });
+      if (typeof CompressionStream !== 'undefined') {
+        try {
+          const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+          const buf = await new Response(stream).arrayBuffer();
+          return 'z:' + bytesToBase64Url(new Uint8Array(buf));
+        } catch (_) {
+          // Fall through to plain base64url
+        }
+      }
+      const enc = new TextEncoder().encode(json);
+      return 'p:' + bytesToBase64Url(enc);
+    }
+
+    async function unpackSignal(raw) {
+      const trimmed = raw.trim();
+      let payload = trimmed;
+      let compressed = true;
+      if (trimmed.startsWith('z:')) {
+        payload = trimmed.slice(2);
+        compressed = true;
+      } else if (trimmed.startsWith('p:')) {
+        payload = trimmed.slice(2);
+        compressed = false;
+      }
+      const bytes = base64UrlToBytes(payload);
+      let text;
+      if (compressed) {
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error('This browser cannot decompress QR codes (missing DecompressionStream).');
+        }
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        text = await new Response(stream).text();
+      } else {
+        text = new TextDecoder().decode(bytes);
+      }
+      const obj = JSON.parse(text);
+      if (!obj || !obj.t || !obj.s) throw new Error('Invalid signaling payload.');
+      return { type: obj.t === 'o' ? 'offer' : 'answer', sdp: obj.s };
+    }
+
+    function waitForIce(pc, timeoutMs = 2500) {
+      return new Promise(resolve => {
+        if (pc.iceGatheringState === 'complete') return resolve();
+        const timer = setTimeout(cleanup, timeoutMs);
+        function check() {
+          if (pc.iceGatheringState === 'complete') cleanup();
+        }
+        function cleanup() {
+          clearTimeout(timer);
+          pc.removeEventListener('icegatheringstatechange', check);
+          resolve();
+        }
+        pc.addEventListener('icegatheringstatechange', check);
+      });
+    }
+
+    function showQRCode(text) {
+      currentCode = text;
+      const qrSection = document.getElementById('qrSection');
+      const target = document.getElementById('qrcode');
+      qrSection.classList.remove('hidden');
+      target.innerHTML = '';
+      document.getElementById('codeSizeLabel').textContent = `${text.length} chars`;
+
+      if (typeof QRCode === 'undefined') {
+        target.innerHTML = '<div class="muted" style="text-align:center; padding:16px;">QR library unavailable offline.<br/>Use <strong>Copy Code</strong> below.</div>';
+        return;
+      }
+      try {
+        new QRCode(target, {
+          text,
+          width: 232,
+          height: 232,
+          colorDark: '#1E2421',
+          colorLight: '#FFFFFF',
+          correctLevel: QRCode.CorrectLevel.L
+        });
+        // qrcodejs emits both a <canvas> and an <img>; keep just one so it never overflows.
+        const canvas = target.querySelector('canvas');
+        const img = target.querySelector('img');
+        if (canvas && img) {
+          img.remove();
+        }
+      } catch (err) {
+        target.innerHTML = `<div class="muted" style="text-align:center; padding:16px;">Code too dense for QR (${text.length} chars).<br/>Use <strong>Copy Code</strong> below.</div>`;
+      }
+    }
+
+    async function copyCurrentCode() {
+      if (!currentCode) return;
+      try {
+        await navigator.clipboard.writeText(currentCode);
+        toast('Code copied!');
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = currentCode;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        toast('Code copied!');
+      }
+    }
+
+    function setHandshakeSteps(step) {
+      for (let i = 1; i <= 3; i++) {
+        const el = document.getElementById('stepPill' + i);
+        el.classList.remove('active', 'done');
+        if (i < step) el.classList.add('done');
+        else if (i === step) el.classList.add('active');
+      }
+    }
+
+    function showHandshakeError(msg) {
+      const el = document.getElementById('handshakeError');
+      if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    // =========================================================================
+    // QR CAMERA SCANNER
+    // =========================================================================
+    function toggleScanner() {
+      if (scannerRunning) stopScanner();
+      else startScanner();
+    }
+
+    function startScanner() {
+      showHandshakeError('');
+      if (typeof Html5Qrcode === 'undefined') {
+        showHandshakeError('QR scanner library unavailable offline. Use "Or paste code manually" below.');
+        document.getElementById('manualDetails').open = true;
+        return;
+      }
+      if (!window.isSecureContext) {
+        showHandshakeError('Camera requires HTTPS on phones. Use "Or paste code manually" below.');
+        document.getElementById('manualDetails').open = true;
+        return;
+      }
+      if (html5QrCode) return;
+      html5QrCode = new Html5Qrcode('reader');
+      scannerRunning = true;
+      document.getElementById('scanToggleBtn').textContent = 'Stop Camera';
+      html5QrCode.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        decodedText => handleSignalCode(decodedText),
+        () => {}
+      ).catch(err => {
+        scannerRunning = false;
+        html5QrCode = null;
+        document.getElementById('scanToggleBtn').textContent = "Scan Peer's QR Code";
+        showHandshakeError('Camera error: ' + err + '. Try pasting the code manually.');
+        document.getElementById('manualDetails').open = true;
+      });
+    }
+
+    function stopScanner() {
+      if (!html5QrCode) {
+        scannerRunning = false;
+        document.getElementById('scanToggleBtn').textContent = "Scan Peer's QR Code";
+        return;
+      }
+      const ref = html5QrCode;
+      html5QrCode = null;
+      scannerRunning = false;
+      document.getElementById('scanToggleBtn').textContent = "Scan Peer's QR Code";
+      ref.stop().then(() => ref.clear()).catch(() => {});
+    }
+
+    function submitManualCode() {
+      const val = document.getElementById('manualInput').value.trim();
+      if (!val) { toast('Paste a code first'); return; }
+      handleSignalCode(val);
+    }
+
+    // =========================================================================
+    // HOST FLOW (STAR TOPOLOGY — MULTI-PHONE)
+    // =========================================================================
+    async function startHostFlow() {
+      getDisplayName();
+      mode = 'host';
+      document.getElementById('modeSubtitle').textContent = 'Host · Local Wi-Fi WebRTC';
+      roster = [{ id: myId, name: myName, color: myColor, score: 0, rtt: 0, isHost: true, isBot: false }];
+      startPingLoop();
+      await hostCreateOffer();
+    }
+
+    async function hostAddAnotherPlayer() {
+      if (mode !== 'host') return;
+      await hostCreateOffer();
+    }
+
+    async function hostCreateOffer() {
+      stopScanner();
+      showHandshakeError('');
+      document.getElementById('manualInput').value = '';
+      document.getElementById('manualDetails').open = false;
+      document.getElementById('qrSection').classList.add('hidden');
+      document.getElementById('scanSection').classList.add('hidden');
+      document.getElementById('handshakeTitle').textContent = 'Creating Offer QR…';
+      document.getElementById('handshakeStatus').textContent = 'Gathering local Wi-Fi candidates (no STUN/TURN)…';
+      setHandshakeSteps(1);
+      showView('viewHandshake');
+
+      if (pendingPeer) { try { pendingPeer.pc.close(); } catch (_) {} pendingPeer = null; }
+
+      const peerId = 'g_' + Math.random().toString(36).slice(2, 8);
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      const dc = pc.createDataChannel('game', { ordered: true });
+      pendingPeer = { id: peerId, pc, dc, name: 'Joining…', color: COLORS[(peers.size + 1) % COLORS.length], rtt: null, score: 0 };
+
+      setupHostPeerEvents(pendingPeer);
+
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await waitForIce(pc, 2500);
+        const packed = await packSignal(pc.localDescription);
+
+        showQRCode(packed);
+        document.getElementById('handshakeTitle').textContent = 'Step 1: Guest scans this QR';
+        document.getElementById('handshakeStatus').textContent = 'Once the guest shows their Answer QR, tap "Scan Peer\'s QR Code" below.';
+        document.getElementById('scanSection').classList.remove('hidden');
+      } catch (err) {
+        showHandshakeError('Failed to create WebRTC offer: ' + err.message);
+      }
+    }
+
+    function setupHostPeerEvents(peer) {
+      peer.pc.onconnectionstatechange = () => {
+        updateDiagnostics();
+        if (peer.pc.connectionState === 'disconnected' || peer.pc.connectionState === 'failed' || peer.pc.connectionState === 'closed') {
+          if (peers.has(peer.id)) {
+            const leftName = peer.name;
+            peers.delete(peer.id);
+            roster = roster.filter(p => p.id !== peer.id);
+            broadcastRoster();
+            renderLobby();
+            appendChat('System', `${leftName} disconnected.`);
+            toast(`${leftName} left`);
+          }
+        }
+      };
+
+      peer.dc.onopen = () => {
+        if (pendingPeer && pendingPeer.id === peer.id) {
+          pendingPeer = null;
+        }
+        peers.set(peer.id, peer);
+        stopScanner();
+        setHandshakeSteps(3);
+        beep(660, 0.08, 'sine');
+        setTimeout(() => beep(880, 0.12, 'sine'), 90);
+        toast('Player connected!');
+
+        // Send initial hello ack + roster
+        sendToPeer(peer, { type: 'welcome', yourId: peer.id, hostName: myName });
+        syncHostRoster();
+        enterLobby();
+      };
+
+      peer.dc.onmessage = ev => {
+        try {
+          const msg = JSON.parse(ev.data);
+          handleHostMessage(peer, msg);
+        } catch (_) {}
+      };
+    }
+
+    function handleHostMessage(peer, msg) {
+      if (msg.type === 'hello') {
+        peer.name = (msg.name || 'Guest').slice(0, 16);
+        peer.color = msg.color || peer.color;
+        syncHostRoster();
+        appendChat('System', `${peer.name} joined over local Wi-Fi!`);
+        renderLobby();
+      } else if (msg.type === 'pong' && typeof msg.t === 'number') {
+        peer.rtt = Math.max(0, Date.now() - msg.t);
+        const r = roster.find(x => x.id === peer.id);
+        if (r) r.rtt = peer.rtt;
+        updateDiagnostics();
+        if (!document.getElementById('viewLobby').classList.contains('hidden')) renderLobby();
+      } else if (msg.type === 'chat') {
+        const text = String(msg.text || '').slice(0, 180);
+        if (!text) return;
+        appendChat(peer.name, text, peer.color);
+        broadcast({ type: 'chat', from: peer.name, color: peer.color, text });
+      } else if (msg.type === 'action_qd') {
+        hostHandleQuickDrawTap(peer.id);
+      } else if (msg.type === 'action_cr') {
+        hostHandleColorRushTap(peer.id, msg.idx);
+      } else if (msg.type === 'action_odd') {
+        hostHandleOddTap(peer.id, msg.idx);
+      }
+    }
+
+    function syncHostRoster() {
+      const hostEntry = roster.find(p => p.id === myId) || { id: myId, name: myName, color: myColor, score: 0, rtt: 0, isHost: true, isBot: false };
+      hostEntry.name = myName;
+      hostEntry.color = myColor;
+      const list = [hostEntry];
+      peers.forEach(p => {
+        const existing = roster.find(x => x.id === p.id);
+        list.push({
+          id: p.id,
+          name: p.name,
+          color: p.color,
+          score: existing ? existing.score : 0,
+          rtt: p.rtt,
+          isHost: false,
+          isBot: false
+        });
+      });
+      roster = list;
+      broadcastRoster();
+    }
+
+    function broadcastRoster() {
+      broadcast({ type: 'roster', roster });
+    }
+
+    function sendToPeer(peer, obj) {
+      if (peer.dc && peer.dc.readyState === 'open') {
+        try { peer.dc.send(JSON.stringify(obj)); } catch (_) {}
+      }
+    }
+
+    function broadcast(obj) {
+      const str = JSON.stringify(obj);
+      peers.forEach(p => {
+        if (p.dc && p.dc.readyState === 'open') {
+          try { p.dc.send(str); } catch (_) {}
+        }
+      });
+    }
+
+    function startPingLoop() {
+      if (pingTimer) clearInterval(pingTimer);
+      pingTimer = setInterval(() => {
+        if (mode === 'host') {
+          broadcast({ type: 'ping', t: Date.now() });
+        }
+      }, 3000);
+    }
+
+    // =========================================================================
+    // GUEST FLOW
+    // =========================================================================
+    function startGuestFlow() {
+      getDisplayName();
+      mode = 'guest';
+      document.getElementById('modeSubtitle').textContent = 'Guest · Local Wi-Fi WebRTC';
+      stopScanner();
+      showHandshakeError('');
+      document.getElementById('manualInput').value = '';
+      document.getElementById('manualDetails').open = false;
+      document.getElementById('qrSection').classList.add('hidden');
+      document.getElementById('scanSection').classList.remove('hidden');
+      document.getElementById('handshakeTitle').textContent = 'Step 1: Scan Host Offer QR';
+      document.getElementById('handshakeStatus').textContent = 'Point your camera at the host phone\'s QR code.';
+      setHandshakeSteps(1);
+      showView('viewHandshake');
+    }
+
+    async function handleSignalCode(code) {
+      stopScanner();
+      showHandshakeError('');
+      try {
+        const desc = await unpackSignal(code);
+
+        if (mode === 'guest' && desc.type === 'offer') {
+          document.getElementById('handshakeTitle').textContent = 'Generating Answer QR…';
+          document.getElementById('handshakeStatus').textContent = 'Bundling your local Wi-Fi candidates…';
+          setHandshakeSteps(2);
+
+          if (hostPc) { try { hostPc.close(); } catch (_) {} }
+          hostPc = new RTCPeerConnection({ iceServers: [] });
+          hostPc.onconnectionstatechange = updateDiagnostics;
+          hostPc.ondatachannel = ev => setupGuestChannel(ev.channel);
+
+          await hostPc.setRemoteDescription(desc);
+          const answer = await hostPc.createAnswer();
+          await hostPc.setLocalDescription(answer);
+          await waitForIce(hostPc, 2500);
+          const packed = await packSignal(hostPc.localDescription);
+
+          showQRCode(packed);
+          document.getElementById('scanSection').classList.add('hidden');
+          document.getElementById('handshakeTitle').textContent = 'Step 2: Show Answer QR to Host';
+          document.getElementById('handshakeStatus').textContent = 'Have the host scan this code to finish connecting.';
+        } else if (mode === 'host' && desc.type === 'answer') {
+          if (!pendingPeer) {
+            showHandshakeError('No pending offer. Cancel and click "+ Add Another Phone".');
+            return;
+          }
+          setHandshakeSteps(2);
+          document.getElementById('handshakeTitle').textContent = 'Connecting…';
+          document.getElementById('handshakeStatus').textContent = 'Establishing direct local Wi-Fi DataChannel…';
+          await pendingPeer.pc.setRemoteDescription(desc);
+        } else {
+          showHandshakeError(`Expected ${mode === 'guest' ? 'an Offer' : 'an Answer'} code, got "${desc.type}".`);
+        }
+      } catch (err) {
+        showHandshakeError('Invalid code: ' + err.message);
+      }
+    }
+
+    function setupGuestChannel(channel) {
+      hostDc = channel;
+      hostDc.onopen = () => {
+        stopScanner();
+        setHandshakeSteps(3);
+        beep(660, 0.08, 'sine');
+        setTimeout(() => beep(880, 0.12, 'sine'), 90);
+        sendToHost({ type: 'hello', name: myName, color: myColor });
+        enterLobby();
+        toast('Connected to host!');
+      };
+      hostDc.onmessage = ev => {
+        try {
+          const msg = JSON.parse(ev.data);
+          handleGuestMessage(msg);
+        } catch (_) {}
+      };
+      hostDc.onclose = () => {
+        toast('Disconnected from host');
+        appendChat('System', 'Disconnected from host.');
+      };
+    }
+
+    function sendToHost(obj) {
+      if (hostDc && hostDc.readyState === 'open') {
+        try { hostDc.send(JSON.stringify(obj)); } catch (_) {}
+      }
+    }
+
+    function handleGuestMessage(msg) {
+      if (msg.type === 'welcome') {
+        myId = msg.yourId;
+      } else if (msg.type === 'ping') {
+        sendToHost({ type: 'pong', t: msg.t });
+        updateDiagnostics();
+      } else if (msg.type === 'roster') {
+        roster = msg.roster || [];
+        const me = roster.find(p => p.id === myId);
+        if (me && typeof me.rtt === 'number') guestRtt = me.rtt;
+        renderLobby();
+        renderArenaScores();
+        updateDiagnostics();
+      } else if (msg.type === 'chat') {
+        appendChat(msg.from, msg.text, msg.color);
+      } else if (msg.type === 'back_lobby') {
+        clearTimers();
+        enterLobby();
+      } else if (msg.type === 'game_start') {
+        activeGame = msg.game;
+        roundNum = msg.round;
+        maxRounds = msg.maxRounds;
+        enterArena();
+      } else if (msg.type === 'qd_state') {
+        applyQuickDrawState(msg);
+      } else if (msg.type === 'cr_state') {
+        crBoard = msg.board;
+        crEndsAt = Date.now() + (msg.remainingMs || 0);
+        if (msg.roster) roster = msg.roster;
+        renderColorRushGrid();
+        renderArenaScores();
+      } else if (msg.type === 'odd_state') {
+        applyOddState(msg);
+      } else if (msg.type === 'game_over') {
+        roster = msg.roster || roster;
+        showGameOverScreen();
+      }
+    }
+
+    function cancelHandshake() {
+      stopScanner();
+      if (mode === 'host' && peers.size > 0) {
+        if (pendingPeer) { try { pendingPeer.pc.close(); } catch (_) {} pendingPeer = null; }
+        enterLobby();
+      } else {
+        confirmHome();
+      }
+    }
+
+    // =========================================================================
+    // SOLO PREVIEW MODE (instant test without a second device)
+    // =========================================================================
+    function startSoloMode() {
+      getDisplayName();
+      mode = 'solo';
+      document.getElementById('modeSubtitle').textContent = 'Solo Preview · vs 2 Bots';
+      const used = new Set([myColor]);
+      const botColors = COLORS.map(c => c.hex).filter(h => !used.has(h));
+      roster = [
+        { id: myId, name: myName, color: myColor, score: 0, rtt: null, isHost: true, isBot: false },
+        { id: 'bot_1', name: 'Bot Sam', color: botColors[0] || '#1E9E89', score: 0, rtt: null, isHost: false, isBot: true },
+        { id: 'bot_2', name: 'Bot Maya', color: botColors[1] || '#E59F14', score: 0, rtt: null, isHost: false, isBot: true }
+      ];
+      enterLobby();
+    }
+
+    // =========================================================================
+    // LOBBY & CHAT
+    // =========================================================================
+    function enterLobby() {
+      showView('viewLobby');
+      const isController = mode === 'host' || mode === 'solo';
+      document.getElementById('hostLobbyControls').classList.toggle('hidden', !isController);
+      document.getElementById('addPlayerBtn').classList.toggle('hidden', mode !== 'host');
+      document.getElementById('guestLobbyWait').classList.toggle('hidden', isController);
+      document.getElementById('lobbySub').textContent =
+        mode === 'solo'
+          ? 'Preview any mini-game right here against bots.'
+          : mode === 'host'
+            ? 'Add phones via QR, pick a game, and tap Start.'
+            : 'Waiting for the host to kick off the game.';
+      renderLobby();
+    }
+
+    function renderLobby() {
+      const container = document.getElementById('lobbyRoster');
+      container.innerHTML = '';
+      document.getElementById('lobbyConnCount').textContent = `${roster.length} player${roster.length === 1 ? '' : 's'}`;
+
+      roster.forEach(p => {
+        const row = document.createElement('div');
+        row.className = 'player-row';
+        const initial = (p.name || '?').slice(0, 1).toUpperCase();
+        const tags = [];
+        if (p.isHost) tags.push('<span class="tag">Host</span>');
+        if (p.isBot) tags.push('<span class="tag">Bot</span>');
+        if (p.id === myId) tags.push('<span class="tag">You</span>');
+
+        const rttHtml = (typeof p.rtt === 'number' && !p.isHost && !p.isBot)
+          ? `<span class="rtt-badge">${p.rtt} ms</span>`
+          : '';
+
+        row.innerHTML = `
+          <div class="avatar" style="background:${p.color}">${initial}</div>
+          <div class="player-meta">
+            <div class="player-name">${escapeHtml(p.name)} ${tags.join(' ')}</div>
+          </div>
+          ${rttHtml}
+        `;
+        container.appendChild(row);
+      });
+    }
+
+    function appendChat(who, text, color) {
+      const log = document.getElementById('chatLog');
+      const div = document.createElement('div');
+      div.className = 'chat-msg';
+      const style = color ? `style="color:${color}"` : '';
+      div.innerHTML = `<strong ${style}>${escapeHtml(who)}:</strong> ${escapeHtml(text)}`;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function sendChatMessage() {
+      const input = document.getElementById('chatInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      if (mode === 'host') {
+        appendChat(myName, text, myColor);
+        broadcast({ type: 'chat', from: myName, color: myColor, text });
+      } else if (mode === 'guest') {
+        sendToHost({ type: 'chat', text });
+      }
+    }
+
+    function updateDiagnostics() {
+      const el = document.getElementById('diagText');
+      if (mode === 'host') {
+        const openCount = [...peers.values()].filter(p => p.dc && p.dc.readyState === 'open').length;
+        const rtts = [...peers.values()].map(p => p.rtt).filter(x => typeof x === 'number');
+        const avg = rtts.length ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) + 'ms' : '—';
+        el.textContent = `${openCount} peer${openCount === 1 ? '' : 's'} · avg ${avg}`;
+      } else if (mode === 'guest') {
+        const st = hostPc ? hostPc.connectionState : 'none';
+        el.textContent = `${st} · ${guestRtt != null ? guestRtt + 'ms' : '—'}`;
+      } else {
+        el.textContent = 'local';
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    // =========================================================================
+    // GAME ORCHESTRATION (HOST / SOLO AUTHORITATIVE)
+    // =========================================================================
+    function hostStartGame() {
+      clearTimers();
+      roster.forEach(p => { p.score = 0; });
+      activeGame = selectedGame;
+      roundNum = 1;
+      maxRounds = activeGame === 'colorrush' ? 1 : 5;
+
+      if (mode === 'host') {
+        broadcast({ type: 'roster', roster });
+        broadcast({ type: 'game_start', game: activeGame, round: roundNum, maxRounds });
+      }
+      enterArena();
+
+      if (activeGame === 'quickdraw') startQuickDrawRound();
+      else if (activeGame === 'colorrush') startColorRushGame();
+      else if (activeGame === 'oddone') startOddOneRound();
+    }
+
+    function hostBackToLobby() {
+      clearTimers();
+      if (mode === 'host') broadcast({ type: 'back_lobby' });
+      enterLobby();
+    }
+
+    function enterArena() {
+      showView('viewGame');
+      const gMeta = GAMES.find(g => g.id === activeGame) || GAMES[0];
+      document.getElementById('arenaTitle').textContent = `${gMeta.emoji} ${gMeta.title}`;
+      document.getElementById('arenaRound').textContent =
+        activeGame === 'colorrush' ? '15-second sprint' : `Round ${roundNum} of ${maxRounds}`;
+      document.getElementById('roundBanner').classList.add('hidden');
+      document.getElementById('timerWrap').classList.toggle('hidden', activeGame !== 'colorrush');
+
+      document.getElementById('gameQuickDraw').classList.toggle('hidden', activeGame !== 'quickdraw');
+      document.getElementById('gameColorRush').classList.toggle('hidden', activeGame !== 'colorrush');
+      document.getElementById('gameOddOne').classList.toggle('hidden', activeGame !== 'oddone');
+      document.getElementById('hostArenaControls').classList.toggle('hidden', mode === 'guest');
+
+      renderArenaScores();
+    }
+
+    function renderArenaScores() {
+      const wrap = document.getElementById('arenaScores');
+      wrap.innerHTML = '';
+      roster.forEach(p => {
+        const pill = document.createElement('div');
+        pill.className = 'mini-score';
+        const shortName = p.isBot ? p.name.replace(/^Bot\s+/i, '') : p.name.split(' ')[0];
+        pill.innerHTML = `<span class="mini-dot" style="background:${p.color}"></span>${escapeHtml(shortName)}: ${p.score}`;
+        wrap.appendChild(pill);
+      });
+    }
+
+    function finishGame() {
+      clearTimers();
+      if (mode === 'host') broadcast({ type: 'game_over', roster });
+      showGameOverScreen();
+    }
+
+    function showGameOverScreen() {
+      showView('viewGameOver');
+      const sorted = [...roster].sort((a, b) => b.score - a.score);
+      const top = sorted[0];
+      const isTie = sorted.length > 1 && sorted[1].score === top.score;
+
+      document.getElementById('winnerHeadline').textContent = isTie ? "It's a Tie!" : `${top.name} Wins!`;
+      document.getElementById('winnerSub').textContent = isTie
+        ? `Tied at ${top.score} points.`
+        : `Finished with ${top.score} point${top.score === 1 ? '' : 's'}.`;
+
+      const podium = document.getElementById('podiumList');
+      podium.innerHTML = '';
+      const medals = ['🥇', '🥈', '🥉'];
+      sorted.forEach((p, idx) => {
+        const row = document.createElement('div');
+        row.className = 'podium-row' + (idx === 0 ? ' winner' : '');
+        row.innerHTML = `
+          <div class="rank-badge">${medals[idx] || idx + 1}</div>
+          <div class="avatar" style="background:${p.color}; width:32px; height:32px; font-size:0.9rem;">${escapeHtml(p.name.slice(0,1).toUpperCase())}</div>
+          <div style="flex:1; font-weight:700;">${escapeHtml(p.name)}</div>
+          <div class="score-pill">${p.score}</div>
+        `;
+        podium.appendChild(row);
+      });
+
+      const isController = mode === 'host' || mode === 'solo';
+      document.getElementById('hostOverControls').classList.toggle('hidden', !isController);
+      document.getElementById('guestOverWait').classList.toggle('hidden', isController);
+      beep(523, 0.1, 'triangle');
+      setTimeout(() => beep(659, 0.1, 'triangle'), 100);
+      setTimeout(() => beep(784, 0.18, 'triangle'), 200);
+    }
+
+    // =========================================================================
+    // MINI-GAME 1: QUICK DRAW (REACTION DUEL)
+    // =========================================================================
+    function startQuickDrawRound() {
+      clearTimers();
+      qdWinnerId = null;
+      qdPhase = 'wait';
+      document.getElementById('arenaRound').textContent = `Round ${roundNum} of ${maxRounds}`;
+
+      const state = { type: 'qd_state', phase: 'wait', round: roundNum, maxRounds, banner: '' };
+      if (mode === 'host') broadcast(state);
+      applyQuickDrawState(state);
+
+      const delay = 1800 + Math.random() * 2800;
+      gameTimers.push(setTimeout(() => {
+        qdPhase = 'go';
+        qdGoAt = Date.now();
+        const goMsg = { type: 'qd_state', phase: 'go', round: roundNum, maxRounds, banner: '' };
+        if (mode === 'host') broadcast(goMsg);
+        applyQuickDrawState(goMsg);
+
+        // Bot reactions in Solo mode
+        if (mode === 'solo') {
+          roster.filter(p => p.isBot).forEach(bot => {
+            const react = 330 + Math.random() * 480;
+            botTimers.push(setTimeout(() => hostHandleQuickDrawTap(bot.id), react));
+          });
+        }
+      }, delay));
+    }
+
+    function applyQuickDrawState(msg) {
+      if (msg.round) roundNum = msg.round;
+      if (msg.maxRounds) maxRounds = msg.maxRounds;
+      document.getElementById('arenaRound').textContent = `Round ${roundNum} of ${maxRounds}`;
+
+      const pad = document.getElementById('reactionPad');
+      const big = document.getElementById('reactionBig');
+      const sub = document.getElementById('reactionSub');
+      const banner = document.getElementById('roundBanner');
+
+      qdPhase = msg.phase;
+      pad.className = 'reaction-pad ' + msg.phase;
+
+      if (msg.phase === 'wait') {
+        big.textContent = 'Wait…';
+        sub.textContent = 'Hold your thumb ready';
+        banner.classList.add('hidden');
+      } else if (msg.phase === 'go') {
+        qdGoAt = Date.now();
+        big.textContent = 'TAP NOW!';
+        sub.textContent = 'First finger wins!';
+        beep(784, 0.14, 'square');
+      } else if (msg.phase === 'done') {
+        big.textContent = msg.winnerName ? `${msg.winnerName}!` : 'Round over';
+        sub.textContent = msg.ms != null ? `${msg.ms} ms reaction` : '';
+        if (msg.roster) roster = msg.roster;
+        renderArenaScores();
+        if (msg.banner) {
+          banner.textContent = msg.banner;
+          banner.classList.remove('hidden');
+        }
+      }
+    }
+
+    function onReactionTap() {
+      if (qdPhase === 'locked' || qdPhase === 'done') return;
+      if (qdPhase === 'wait') {
+        // False start penalty
+        const pad = document.getElementById('reactionPad');
+        qdPhase = 'locked';
+        pad.className = 'reaction-pad early shake';
+        document.getElementById('reactionBig').textContent = 'Too soon!';
+        document.getElementById('reactionSub').textContent = 'Frozen for 1.2s…';
+        beep(180, 0.18, 'sawtooth');
+        gameTimers.push(setTimeout(() => {
+          if (qdPhase === 'locked') {
+            qdPhase = 'wait';
+            pad.className = 'reaction-pad wait';
+            document.getElementById('reactionBig').textContent = 'Wait…';
+            document.getElementById('reactionSub').textContent = 'Hold your thumb ready';
+          }
+        }, 1200));
+        return;
+      }
+      if (mode === 'guest') {
+        sendToHost({ type: 'action_qd' });
+      } else {
+        hostHandleQuickDrawTap(myId);
+      }
+    }
+
+    function hostHandleQuickDrawTap(playerId) {
+      if (qdPhase !== 'go' || qdWinnerId) return;
+      qdWinnerId = playerId;
+      qdPhase = 'done';
+      const ms = Math.max(1, Date.now() - qdGoAt);
+      const p = roster.find(x => x.id === playerId);
+      if (p) p.score += 1;
+
+      const msg = {
+        type: 'qd_state',
+        phase: 'done',
+        winnerName: p ? p.name : 'Someone',
+        ms,
+        round: roundNum,
+        maxRounds,
+        roster,
+        banner: `${p ? p.name : 'Player'} scored in ${ms} ms!`
+      };
+      if (mode === 'host') broadcast(msg);
+      applyQuickDrawState(msg);
+      beep(660, 0.1, 'triangle');
+
+      gameTimers.push(setTimeout(() => {
+        if (roundNum >= maxRounds) {
+          finishGame();
+        } else {
+          roundNum += 1;
+          startQuickDrawRound();
+        }
+      }, 1700));
+    }
+
+    // =========================================================================
+    // MINI-GAME 2: COLOR RUSH (TERRITORY TAP)
+    // =========================================================================
+    function startColorRushGame() {
+      clearTimers();
+      crBoard = Array(16).fill(null);
+      const durationMs = 15000;
+      crEndsAt = Date.now() + durationMs;
+
+      renderColorRushGrid();
+      if (mode === 'host') {
+        broadcast({ type: 'cr_state', board: crBoard, remainingMs: durationMs, roster });
+      }
+
+      // Timer bar update
+      gameTimers.push(setInterval(() => {
+        const rem = Math.max(0, crEndsAt - Date.now());
+        document.getElementById('timerBar').style.width = `${(rem / durationMs) * 100}%`;
+        if (rem <= 0) {
+          clearTimers();
+          // Final score = tiles owned
+          roster.forEach(p => {
+            p.score = crBoard.filter(owner => owner === p.id).length;
+          });
+          finishGame();
+        }
+      }, 80));
+
+      // Bot taps in Solo mode
+      if (mode === 'solo') {
+        roster.filter(p => p.isBot).forEach(bot => {
+          const scheduleBot = () => {
+            const delay = 420 + Math.random() * 480;
+            botTimers.push(setTimeout(() => {
+              if (Date.now() >= crEndsAt) return;
+              const idx = Math.floor(Math.random() * 16);
+              hostHandleColorRushTap(bot.id, idx);
+              scheduleBot();
+            }, delay));
+          };
+          scheduleBot();
+        });
+      }
+    }
+
+    function renderColorRushGrid() {
+      const grid = document.getElementById('colorRushGrid');
+      if (grid.children.length !== 16) {
+        grid.innerHTML = '';
+        for (let i = 0; i < 16; i++) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'tile-btn';
+          btn.setAttribute('aria-label', `Tile ${i + 1}`);
+          btn.onclick = () => onColorRushTap(i);
+          grid.appendChild(btn);
+        }
+      }
+      for (let i = 0; i < 16; i++) {
+        const btn = grid.children[i];
+        const ownerId = crBoard[i];
+        const owner = ownerId ? roster.find(p => p.id === ownerId) : null;
+        if (owner) {
+          btn.style.background = owner.color;
+          btn.classList.add('claimed');
+        } else {
+          btn.style.background = '';
+          btn.classList.remove('claimed');
+        }
+      }
+      // Update timer bar on guest too
+      if (mode === 'guest') {
+        const rem = Math.max(0, crEndsAt - Date.now());
+        document.getElementById('timerBar').style.width = `${Math.min(100, (rem / 15000) * 100)}%`;
+      }
+    }
+
+    function onColorRushTap(idx) {
+      if (Date.now() >= crEndsAt) return;
+      beep(420 + (idx % 4) * 55, 0.04, 'sine');
+      if (mode === 'guest') {
+        sendToHost({ type: 'action_cr', idx });
+      } else {
+        hostHandleColorRushTap(myId, idx);
+      }
+    }
+
+    function hostHandleColorRushTap(playerId, idx) {
+      if (idx < 0 || idx >= 16 || Date.now() >= crEndsAt) return;
+      crBoard[idx] = playerId;
+      roster.forEach(p => {
+        p.score = crBoard.filter(owner => owner === p.id).length;
+      });
+      renderColorRushGrid();
+      renderArenaScores();
+      if (mode === 'host') {
+        broadcast({ type: 'cr_state', board: crBoard, remainingMs: Math.max(0, crEndsAt - Date.now()), roster });
+      }
+    }
+
+    // =========================================================================
+    // MINI-GAME 3: ODD ONE OUT (EMOJI SPOTTER)
+    // =========================================================================
+    function startOddOneRound() {
+      clearTimers();
+      oddWinnerId = null;
+      oddPair = ODD_PAIRS[(roundNum - 1 + Math.floor(Math.random() * ODD_PAIRS.length)) % ODD_PAIRS.length];
+      oddIndex = Math.floor(Math.random() * 16);
+      const state = {
+        type: 'odd_state',
+        round: roundNum,
+        maxRounds,
+        pair: oddPair,
+        oddIndex,
+        winnerName: null,
+        roster
+      };
+      if (mode === 'host') broadcast(state);
+      applyOddState(state);
+
+      if (mode === 'solo') {
+        roster.filter(p => p.isBot).forEach(bot => {
+          const delay = 2200 + Math.random() * 2400;
+          botTimers.push(setTimeout(() => hostHandleOddTap(bot.id, oddIndex), delay));
+        });
+      }
+    }
+
+    function applyOddState(msg) {
+      roundNum = msg.round;
+      maxRounds = msg.maxRounds;
+      oddPair = msg.pair;
+      oddIndex = msg.oddIndex;
+      oddWinnerId = msg.winnerName ? 'done' : null;
+      document.getElementById('arenaRound').textContent = `Round ${roundNum} of ${maxRounds}`;
+      if (msg.roster) roster = msg.roster;
+      renderArenaScores();
+
+      const banner = document.getElementById('roundBanner');
+      if (msg.winnerName) {
+        banner.textContent = `${msg.winnerName} spotted it!`;
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+
+      const grid = document.getElementById('oddOneGrid');
+      grid.innerHTML = '';
+      for (let i = 0; i < 16; i++) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tile-btn';
+        btn.textContent = i === oddIndex ? oddPair[1] : oddPair[0];
+        if (msg.winnerName && i === oddIndex) {
+          btn.style.background = '#DDF5EC';
+          btn.style.outline = '3px solid #1E9E89';
+        }
+        btn.onclick = () => onOddTap(i, btn);
+        grid.appendChild(btn);
+      }
+    }
+
+    function onOddTap(idx, btn) {
+      if (oddWinnerId) return;
+      if (Date.now() < oddLockedUntil) return;
+      if (idx !== oddIndex) {
+        oddLockedUntil = Date.now() + 800;
+        btn.classList.add('shake');
+        btn.style.background = '#FDECE9';
+        beep(190, 0.14, 'sawtooth');
+        setTimeout(() => { btn.classList.remove('shake'); btn.style.background = ''; }, 500);
+        return;
+      }
+      if (mode === 'guest') {
+        sendToHost({ type: 'action_odd', idx });
+      } else {
+        hostHandleOddTap(myId, idx);
+      }
+    }
+
+    function hostHandleOddTap(playerId, idx) {
+      if (oddWinnerId || idx !== oddIndex) return;
+      oddWinnerId = playerId;
+      const p = roster.find(x => x.id === playerId);
+      if (p) p.score += 1;
+      beep(740, 0.12, 'triangle');
+
+      const msg = {
+        type: 'odd_state',
+        round: roundNum,
+        maxRounds,
+        pair: oddPair,
+        oddIndex,
+        winnerName: p ? p.name : 'Someone',
+        roster
+      };
+      if (mode === 'host') broadcast(msg);
+      applyOddState(msg);
+
+      gameTimers.push(setTimeout(() => {
+        if (roundNum >= maxRounds) {
+          finishGame();
+        } else {
+          roundNum += 1;
+          startOddOneRound();
+        }
+      }, 1500));
+    }
+
+    init();
+  </script>
+</body>
+</html>
