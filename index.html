@@ -831,8 +831,8 @@
     <!-- VIEW 1: HOME / ROLE SELECT -->
     <main id="viewHome" class="card pop-in">
       <div>
-        <h2 class="section-title">Play together on local Wi-Fi</h2>
-        <p class="muted" style="margin-top:4px;">Direct phone-to-phone WebRTC using QR codes — zero servers, no accounts.</p>
+        <h2 class="section-title">Play together on any phone</h2>
+        <p class="muted" style="margin-top:4px;">Create a 4-letter room code over Cloudflare WebSockets — no QR scanning, no camera or local network permissions needed.</p>
       </div>
 
       <div>
@@ -848,25 +848,51 @@
       <div class="divider"></div>
 
       <div style="display:flex; flex-direction:column; gap:10px;">
-        <button id="btnStartHost" class="btn btn-primary" onclick="startHostFlow()">
-          <span>Host a Game</span>
+        <button id="btnRelayHost" class="btn btn-primary" onclick="startRelayHost()">
+          <span>Create Room</span>
         </button>
-        <button id="btnStartJoin" class="btn btn-teal" onclick="startGuestFlow()">
-          <span>Join via QR Code</span>
-        </button>
+
+        <div class="btn-row" style="align-items:stretch;">
+          <input id="roomCodeInput" type="text" maxlength="8" placeholder="CODE (e.g. FROG)" autocomplete="off"
+            style="text-transform:uppercase; font-family:var(--font-mono); font-weight:700; letter-spacing:0.08em; text-align:center; flex:1.1;"
+            onkeydown="if(event.key==='Enter')startRelayGuest()" />
+          <button id="btnRelayJoin" class="btn btn-teal" style="flex:0.9;" onclick="startRelayGuest()">
+            <span>Join Room</span>
+          </button>
+        </div>
+
         <button id="btnSolo" class="btn btn-secondary" onclick="startSoloMode()">
           <span>Solo Preview (vs 2 Bots)</span>
         </button>
       </div>
 
-      <label style="display:flex; align-items:flex-start; gap:9px; font-size:0.8rem; color:var(--ink-muted); cursor:pointer; padding:4px 2px;">
-        <input id="useStunCheckbox" type="checkbox" checked onchange="toggleStunPref(this.checked)" style="width:18px; height:18px; margin-top:1px; accent-color:var(--teal); flex-shrink:0;" />
-        <span><strong>STUN assist (recommended)</strong> — uses free Google STUN only to discover addresses when local mDNS is blocked. Game traffic stays direct P2P with zero backend.</span>
-      </label>
+      <div id="homeRelayError" class="notice notice-err hidden"></div>
 
-      <div id="httpNotice" class="notice hidden">
-        <strong>Camera note:</strong> This page is opened over <span class="mono" id="protoText"></span>. Phone browsers require <strong>HTTPS</strong> for the QR camera scanner. You can still test right now using <em>Copy / Paste Code</em>, or host this single file on GitHub Pages / Netlify for free HTTPS.
-      </div>
+      <details class="manual-box" id="relayConfigDetails">
+        <summary>Cloudflare Relay URL</summary>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <input id="relayUrlInput" type="text" placeholder="https://couchlink-relay.YOUR-SUBDOMAIN.workers.dev" autocomplete="off"
+            style="font-family:var(--font-mono); font-size:0.78rem;" />
+          <span class="small">Paste your deployed Cloudflare Worker URL once. Sharing an invite link automatically includes it for guests.</span>
+        </div>
+      </details>
+
+      <details class="manual-box" id="webrtcDetails">
+        <summary>Advanced: Local WebRTC (QR test, no backend)</summary>
+        <div style="display:flex; flex-direction:column; gap:10px; margin-top:4px;">
+          <div class="btn-row">
+            <button id="btnStartHost" class="btn btn-secondary btn-sm" style="flex:1;" onclick="startHostFlow()">Host (QR)</button>
+            <button id="btnStartJoin" class="btn btn-secondary btn-sm" style="flex:1;" onclick="startGuestFlow()">Join (QR)</button>
+          </div>
+          <label style="display:flex; align-items:flex-start; gap:9px; font-size:0.78rem; color:var(--ink-muted); cursor:pointer;">
+            <input id="useStunCheckbox" type="checkbox" checked onchange="toggleStunPref(this.checked)" style="width:16px; height:16px; margin-top:1px; accent-color:var(--teal); flex-shrink:0;" />
+            <span><strong>STUN assist</strong> (free Google STUN; game traffic stays P2P). On Android 17+ / Chrome 147+, LAN WebRTC requires Local Network permission.</span>
+          </label>
+          <div id="httpNotice" class="notice hidden">
+            <strong>Camera note:</strong> Opened over <span class="mono" id="protoText"></span>. Mobile cameras require <strong>HTTPS</strong>.
+          </div>
+        </div>
+      </details>
     </main>
 
     <!-- VIEW 2: QR HANDSHAKE (HOST OR GUEST) -->
@@ -942,6 +968,22 @@
           <p class="muted" id="lobbySub">Waiting for family members…</p>
         </div>
         <span class="rtt-badge" id="lobbyConnCount">1 player</span>
+      </div>
+
+      <div id="lobbyRoomBox" class="hidden" style="background:var(--bg); border:1px solid var(--border); border-radius:14px; padding:12px 14px; display:flex; flex-direction:column; gap:10px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+          <div>
+            <div class="field-label" style="margin:0;">Room Code</div>
+            <div id="lobbyRoomCode" class="mono" style="font-size:1.55rem; font-weight:700; letter-spacing:0.12em; color:var(--coral);">----</div>
+          </div>
+          <div class="btn-row" style="flex:0 0 auto;">
+            <button class="btn btn-secondary btn-sm" type="button" onclick="copyInviteLink()">Copy Link</button>
+            <button class="btn btn-secondary btn-sm" type="button" onclick="toggleInviteQr()">QR</button>
+          </div>
+        </div>
+        <div id="inviteQrWrap" class="hidden" style="display:flex; justify-content:center; padding:6px 0 2px;">
+          <div id="inviteQrCode" class="qr-target" style="width:200px; height:200px; padding:10px;"></div>
+        </div>
       </div>
 
       <div class="roster" id="lobbyRoster"></div>
@@ -1135,6 +1177,13 @@
     let crBoard = Array(16).fill(null); // playerId or null
     let crEndsAt = 0;
 
+    // Transport state: 'relay' (Cloudflare WebSocket) | 'webrtc' (QR P2P) | 'solo'
+    let transport = 'relay';
+    let relayWs = null;
+    let roomCode = '';
+    const DEFAULT_RELAY_URL = ''; // Paste your deployed *.workers.dev URL here if you want it baked in
+    let relayUrl = localStorage.getItem('couchlink_relay') || DEFAULT_RELAY_URL;
+
     // Odd One Out state
     let oddPair = ODD_PAIRS[0];
     let oddIndex = 0;
@@ -1159,6 +1208,27 @@
       if (stunBox) {
         const storedStun = localStorage.getItem('couchlink_stun');
         stunBox.checked = storedStun === null ? true : storedStun === '1';
+      }
+
+      // Check URL params for shared invite links: ?room=FROG&relay=https://...
+      const params = new URLSearchParams(location.search);
+      const paramRelay = params.get('relay');
+      if (paramRelay) {
+        relayUrl = paramRelay.trim().replace(/\/+$/, '');
+        localStorage.setItem('couchlink_relay', relayUrl);
+      }
+      const relayInput = document.getElementById('relayUrlInput');
+      if (relayInput) {
+        relayInput.value = relayUrl;
+        relayInput.addEventListener('input', () => {
+          relayUrl = relayInput.value.trim().replace(/\/+$/, '');
+          localStorage.setItem('couchlink_relay', relayUrl);
+        });
+      }
+      const paramRoom = params.get('room');
+      if (paramRoom) {
+        const rcInput = document.getElementById('roomCodeInput');
+        if (rcInput) rcInput.value = paramRoom.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 8);
       }
 
       // Detect insecure HTTP context (camera blocked on mobile phones over plain HTTP)
@@ -1280,13 +1350,16 @@
       stopScanner();
       clearTimers();
       if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
-      peers.forEach(p => { try { p.pc.close(); } catch (_) {} });
+      if (relayWs) { try { relayWs.close(); } catch (_) {} relayWs = null; }
+      peers.forEach(p => { try { if (p.pc) p.pc.close(); } catch (_) {} });
       peers.clear();
       if (pendingPeer) { try { pendingPeer.pc.close(); } catch (_) {} pendingPeer = null; }
       if (hostPc) { try { hostPc.close(); } catch (_) {} hostPc = null; hostDc = null; }
       mode = null;
       activeGame = null;
-      document.getElementById('modeSubtitle').textContent = 'Local Wi-Fi · Serverless WebRTC';
+      roomCode = '';
+      document.getElementById('inviteQrWrap').classList.add('hidden');
+      document.getElementById('modeSubtitle').textContent = 'Family Party Games · Room Codes & WebRTC';
       showView('viewHome');
     }
 
@@ -1655,8 +1728,216 @@
     // =========================================================================
     // HOST FLOW (STAR TOPOLOGY — MULTI-PHONE)
     // =========================================================================
+    // =========================================================================
+    // CLOUDFLARE WEBSOCKET RELAY FLOW (ROOM CODES)
+    // =========================================================================
+    function generateRoomCode() {
+      const words = ['FROG', 'SUN7', 'BEAR', 'WAVE', 'STAR', 'CAKE', 'LION', 'PEAR', 'KITE', 'MINT', 'BIRD', 'TREE'];
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      if (Math.random() < 0.45) {
+        return words[Math.floor(Math.random() * words.length)] + Math.floor(10 + Math.random() * 89);
+      }
+      let out = '';
+      for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
+      return out;
+    }
+
+    function showHomeRelayError(msg) {
+      const el = document.getElementById('homeRelayError');
+      if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    function buildRelayWsUrl(base, code, role) {
+      let clean = (base || '').trim().replace(/\/+$/, '');
+      if (!clean) return '';
+      if (clean.startsWith('https://')) clean = 'wss://' + clean.slice(8);
+      else if (clean.startsWith('http://')) clean = 'ws://' + clean.slice(7);
+      else if (!clean.startsWith('wss://') && !clean.startsWith('ws://')) clean = 'wss://' + clean;
+      const qs = new URLSearchParams({
+        role,
+        id: myId,
+        name: myName,
+        color: myColor
+      });
+      return `${clean}/ws/${encodeURIComponent(code)}?${qs.toString()}`;
+    }
+
+    function getInviteUrl() {
+      const u = new URL(location.href);
+      u.search = '';
+      u.searchParams.set('room', roomCode);
+      if (relayUrl) u.searchParams.set('relay', relayUrl);
+      return u.toString();
+    }
+
+    async function copyInviteLink() {
+      const link = getInviteUrl();
+      try {
+        await navigator.clipboard.writeText(link);
+        toast('Invite link copied!');
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = link;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        toast('Invite link copied!');
+      }
+    }
+
+    function toggleInviteQr() {
+      const wrap = document.getElementById('inviteQrWrap');
+      const target = document.getElementById('inviteQrCode');
+      const isHidden = wrap.classList.contains('hidden');
+      wrap.classList.toggle('hidden', !isHidden);
+      if (!isHidden) return;
+      target.innerHTML = '';
+      const link = getInviteUrl();
+      if (typeof QRCode === 'undefined') {
+        target.innerHTML = '<div class="small" style="text-align:center;">Use Copy Link above.</div>';
+        return;
+      }
+      new QRCode(target, { text: link, width: 176, height: 176, colorDark: '#1E2421', colorLight: '#FFFFFF', correctLevel: QRCode.CorrectLevel.M });
+      const c = target.querySelector('canvas');
+      const im = target.querySelector('img');
+      if (c && im) im.remove();
+    }
+
+    function startRelayHost() {
+      showHomeRelayError('');
+      if (!relayUrl) {
+        document.getElementById('relayConfigDetails').open = true;
+        showHomeRelayError('Paste your Cloudflare Worker URL under "Cloudflare Relay URL" first (one-time setup).');
+        return;
+      }
+      getDisplayName();
+      transport = 'relay';
+      mode = 'host';
+      roomCode = generateRoomCode();
+      document.getElementById('modeSubtitle').textContent = `Host · Room ${roomCode}`;
+      roster = [{ id: myId, name: myName, color: myColor, score: 0, rtt: 0, isHost: true, isBot: false }];
+      peers.clear();
+
+      const wsUrl = buildRelayWsUrl(relayUrl, roomCode, 'host');
+      connectRelaySocket(wsUrl, 'host');
+    }
+
+    function startRelayGuest() {
+      showHomeRelayError('');
+      if (!relayUrl) {
+        document.getElementById('relayConfigDetails').open = true;
+        showHomeRelayError('Paste the Cloudflare Worker URL (or open an invite link) first.');
+        return;
+      }
+      const code = document.getElementById('roomCodeInput').value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      if (!code || code.length < 2) {
+        showHomeRelayError('Enter the room code shown on the host phone.');
+        return;
+      }
+      getDisplayName();
+      transport = 'relay';
+      mode = 'guest';
+      roomCode = code;
+      document.getElementById('modeSubtitle').textContent = `Guest · Room ${roomCode}`;
+
+      const wsUrl = buildRelayWsUrl(relayUrl, roomCode, 'guest');
+      connectRelaySocket(wsUrl, 'guest');
+    }
+
+    function connectRelaySocket(wsUrl, role) {
+      if (relayWs) { try { relayWs.close(); } catch (_) {} relayWs = null; }
+      toast('Connecting…');
+      let ws;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch (err) {
+        showHomeRelayError('Invalid Relay URL: ' + err.message);
+        return;
+      }
+      relayWs = ws;
+
+      ws.onopen = () => {
+        if (role === 'host') {
+          startPingLoop();
+          enterLobby();
+          toast(`Room ${roomCode} ready!`);
+        } else {
+          sendToHost({ type: 'hello', name: myName, color: myColor });
+          enterLobby();
+          toast(`Joined ${roomCode}!`);
+        }
+        updateDiagnostics();
+      };
+
+      ws.onmessage = ev => {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+
+        if (msg.type === 'relay_welcome') {
+          if (role === 'guest' && msg.yourId) myId = msg.yourId;
+          return;
+        }
+
+        if (role === 'host') {
+          if (msg.type === 'relay_peer_joined' && msg.peer) {
+            const p = { id: msg.peer.id, name: msg.peer.name || 'Guest', color: msg.peer.color || COLORS[1].hex, rtt: null, score: 0, pc: null, dc: null };
+            peers.set(p.id, p);
+            sendToPeer(p, { type: 'welcome', yourId: p.id, hostName: myName });
+            syncHostRoster();
+            appendChat('System', `${p.name} joined room ${roomCode}!`);
+            renderLobby();
+            beep(660, 0.08, 'sine');
+            toast(`${p.name} joined!`);
+            return;
+          }
+          if (msg.type === 'relay_peer_left') {
+            const p = peers.get(msg.peerId);
+            if (p) {
+              peers.delete(msg.peerId);
+              roster = roster.filter(x => x.id !== msg.peerId);
+              broadcastRoster();
+              renderLobby();
+              appendChat('System', `${p.name} left.`);
+              toast(`${p.name} left`);
+            }
+            return;
+          }
+          if (msg._from) {
+            let p = peers.get(msg._from);
+            if (!p) {
+              p = { id: msg._from, name: msg._name || 'Guest', color: msg._color || COLORS[1].hex, rtt: null, score: 0, pc: null, dc: null };
+              peers.set(p.id, p);
+            }
+            handleHostMessage(p, msg);
+          }
+        } else {
+          if (msg.type === 'relay_host_left') {
+            appendChat('System', 'Host closed the room.');
+            toast('Host disconnected');
+            return;
+          }
+          handleGuestMessage(msg);
+        }
+      };
+
+      ws.onerror = () => {
+        showHomeRelayError('Could not connect to Relay URL. Check that your Cloudflare Worker is deployed and the URL is right.');
+      };
+
+      ws.onclose = ev => {
+        if (relayWs === ws && mode !== null && document.getElementById('viewHome').classList.contains('hidden')) {
+          toast('Disconnected from room');
+          appendChat('System', `Connection closed (code ${ev.code}).`);
+        }
+      };
+    }
+
     async function startHostFlow() {
       getDisplayName();
+      transport = 'webrtc';
       mode = 'host';
       document.getElementById('modeSubtitle').textContent = 'Host · Local Wi-Fi WebRTC';
       roster = [{ id: myId, name: myName, color: myColor, score: 0, rtt: 0, isHost: true, isBot: false }];
@@ -1959,6 +2240,12 @@
     }
 
     function sendToPeer(peer, obj) {
+      if (transport === 'relay') {
+        if (relayWs && relayWs.readyState === WebSocket.OPEN) {
+          try { relayWs.send(JSON.stringify({ ...obj, _to: peer.id })); } catch (_) {}
+        }
+        return;
+      }
       if (peer.dc && peer.dc.readyState === 'open') {
         try { peer.dc.send(JSON.stringify(obj)); } catch (_) {}
       }
@@ -1966,6 +2253,12 @@
 
     function broadcast(obj) {
       const str = JSON.stringify(obj);
+      if (transport === 'relay') {
+        if (relayWs && relayWs.readyState === WebSocket.OPEN) {
+          try { relayWs.send(str); } catch (_) {}
+        }
+        return;
+      }
       peers.forEach(p => {
         if (p.dc && p.dc.readyState === 'open') {
           try { p.dc.send(str); } catch (_) {}
@@ -1987,6 +2280,7 @@
     // =========================================================================
     function startGuestFlow() {
       getDisplayName();
+      transport = 'webrtc';
       mode = 'guest';
       document.getElementById('modeSubtitle').textContent = 'Guest · Local Wi-Fi WebRTC';
       stopScanner();
@@ -2094,6 +2388,12 @@
     }
 
     function sendToHost(obj) {
+      if (transport === 'relay') {
+        if (relayWs && relayWs.readyState === WebSocket.OPEN) {
+          try { relayWs.send(JSON.stringify(obj)); } catch (_) {}
+        }
+        return;
+      }
       if (hostDc && hostDc.readyState === 'open') {
         try { hostDc.send(JSON.stringify(obj)); } catch (_) {}
       }
@@ -2171,14 +2471,20 @@
     function enterLobby() {
       showView('viewLobby');
       const isController = mode === 'host' || mode === 'solo';
+      const isRelay = transport === 'relay' && mode !== 'solo';
+      document.getElementById('lobbyRoomBox').classList.toggle('hidden', !isRelay);
+      if (isRelay) document.getElementById('lobbyRoomCode').textContent = roomCode;
       document.getElementById('hostLobbyControls').classList.toggle('hidden', !isController);
-      document.getElementById('addPlayerBtn').classList.toggle('hidden', mode !== 'host');
+      document.getElementById('addPlayerBtn').classList.toggle('hidden', mode !== 'host' || transport !== 'webrtc');
       document.getElementById('guestLobbyWait').classList.toggle('hidden', isController);
+      document.getElementById('guestLobbyWait').textContent = isRelay
+        ? `Connected to room ${roomCode}! Waiting for the host to start a game.`
+        : 'Connected directly to host over local Wi-Fi! Waiting for the host to start a game.';
       document.getElementById('lobbySub').textContent =
         mode === 'solo'
           ? 'Preview any mini-game right here against bots.'
           : mode === 'host'
-            ? 'Add phones via QR, pick a game, and tap Start.'
+            ? (isRelay ? 'Share the room code or link, pick a game, and tap Start.' : 'Add phones via QR, pick a game, and tap Start.')
             : 'Waiting for the host to kick off the game.';
       renderLobby();
     }
@@ -2238,13 +2544,17 @@
     function updateDiagnostics() {
       const el = document.getElementById('diagText');
       if (mode === 'host') {
-        const openCount = [...peers.values()].filter(p => p.dc && p.dc.readyState === 'open').length;
+        const openCount = transport === 'relay'
+          ? peers.size
+          : [...peers.values()].filter(p => p.dc && p.dc.readyState === 'open').length;
         const rtts = [...peers.values()].map(p => p.rtt).filter(x => typeof x === 'number');
         const avg = rtts.length ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) + 'ms' : '—';
-        el.textContent = `${openCount} peer${openCount === 1 ? '' : 's'} · avg ${avg}`;
+        el.textContent = `${transport === 'relay' ? 'WS' : 'P2P'} · ${openCount} peer${openCount === 1 ? '' : 's'} · avg ${avg}`;
       } else if (mode === 'guest') {
-        const st = hostPc ? hostPc.connectionState : 'none';
-        el.textContent = `${st} · ${guestRtt != null ? guestRtt + 'ms' : '—'}`;
+        const st = transport === 'relay'
+          ? (relayWs && relayWs.readyState === WebSocket.OPEN ? 'connected' : 'closed')
+          : (hostPc ? hostPc.connectionState : 'none');
+        el.textContent = `${transport === 'relay' ? 'WS' : 'P2P'} · ${st} · ${guestRtt != null ? guestRtt + 'ms' : '—'}`;
       } else {
         el.textContent = 'local';
       }
