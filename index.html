@@ -921,6 +921,14 @@
 
       <div id="handshakeDiag" class="small mono hidden" style="text-align:center; padding:6px 10px; background:var(--bg); border-radius:10px; border:1px solid var(--border);"></div>
 
+      <details class="manual-box hidden" id="handshakeDebugDetails">
+        <summary>Debug: candidate IPs &amp; ICE stats</summary>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <textarea id="handshakeDebugText" readonly style="min-height:130px; font-size:0.7rem;"></textarea>
+          <button class="btn btn-secondary btn-sm" type="button" onclick="copyDebugInfo()">Copy Debug</button>
+        </div>
+      </details>
+
       <div id="handshakeError" class="notice notice-err hidden"></div>
 
       <button class="btn btn-ghost" id="handshakeBackBtn" onclick="cancelHandshake()">Cancel</button>
@@ -1692,10 +1700,81 @@
       el.classList.remove('hidden');
     }
 
+    function extractCandidateLines(sdp) {
+      if (!sdp) return ['(none)'];
+      const lines = sdp.split(/\r?\n/).filter(l => l.startsWith('a=candidate:'));
+      if (!lines.length) return ['(0 candidates)'];
+      return lines.map(l => {
+        const p = l.replace('a=candidate:', '').split(' ');
+        // foundation component proto priority ip port typ type ...
+        const proto = p[2] || '?';
+        const ip = p[4] || '?';
+        const port = p[5] || '?';
+        const typ = p[7] || '?';
+        const extra = l.includes('tcptype') ? ' ' + (l.match(/tcptype\s+\S+/) || [''])[0] : '';
+        return `${proto} ${ip}:${port} (${typ}${extra})`;
+      });
+    }
+
+    async function refreshDebugPanel(pc, dc) {
+      const details = document.getElementById('handshakeDebugDetails');
+      const box = document.getElementById('handshakeDebugText');
+      if (!details || !box || !pc) return;
+      details.classList.remove('hidden');
+
+      const lines = [
+        `role=${mode} | iceGather=${pc.iceGatheringState} | iceConn=${pc.iceConnectionState} | conn=${pc.connectionState} | sig=${pc.signalingState} | dc=${dc ? dc.readyState : 'none'}`,
+        `ua=${navigator.userAgent}`,
+        '',
+        '--- LOCAL CANDIDATES ---',
+        ...extractCandidateLines(pc.localDescription && pc.localDescription.sdp),
+        '',
+        '--- REMOTE CANDIDATES ---',
+        ...extractCandidateLines(pc.remoteDescription && pc.remoteDescription.sdp),
+        '',
+        '--- STATS PAIRS ---'
+      ];
+      try {
+        const stats = await pc.getStats();
+        const byId = new Map();
+        stats.forEach(s => byId.set(s.id, s));
+        let pairCount = 0;
+        stats.forEach(s => {
+          if (s.type === 'candidate-pair') {
+            pairCount++;
+            const lc = byId.get(s.localCandidateId);
+            const rc = byId.get(s.remoteCandidateId);
+            const lStr = lc ? `${lc.protocol} ${lc.address || lc.ip || '?'}:${lc.port} (${lc.candidateType})` : '?';
+            const rStr = rc ? `${rc.protocol} ${rc.address || rc.ip || '?'}:${rc.port} (${rc.candidateType})` : '?';
+            lines.push(`[${s.state}${s.nominated ? ' NOM' : ''}] sent=${s.requestsSent || 0} recv=${s.responsesReceived || 0} | ${lStr} -> ${rStr}`);
+          }
+        });
+        if (!pairCount) lines.push('(no candidate-pair entries)');
+      } catch (e) {
+        lines.push(`(getStats failed: ${e.message})`);
+      }
+      box.value = lines.join('\n');
+    }
+
+    async function copyDebugInfo() {
+      const box = document.getElementById('handshakeDebugText');
+      if (!box || !box.value) return;
+      try {
+        await navigator.clipboard.writeText(box.value);
+        toast('Debug copied!');
+      } catch (_) {
+        box.select();
+        document.execCommand('copy');
+        toast('Debug copied!');
+      }
+    }
+
     async function hostCreateOffer() {
       stopScanner();
       showHandshakeError('');
       setHandshakeDiag('');
+      const dbg = document.getElementById('handshakeDebugDetails');
+      if (dbg) { dbg.classList.add('hidden'); dbg.open = false; }
       document.getElementById('manualInput').value = '';
       document.getElementById('manualDetails').open = false;
       document.getElementById('qrSection').classList.add('hidden');
@@ -1726,6 +1805,7 @@
 
         showQRCode(packed);
         setHandshakeDiag(`Offer: ${summarizeCandidates(pc.localDescription.sdp)}`);
+        refreshDebugPanel(pc, dc);
         document.getElementById('handshakeTitle').textContent = 'Step 1: Guest scans this QR';
         document.getElementById('handshakeStatus').textContent = 'Once the guest shows their Answer QR, tap "Scan QR Camera" below.';
         document.getElementById('scanSection').classList.remove('hidden');
@@ -1741,10 +1821,12 @@
         const ics = peer.pc.iceConnectionState;
         if (pendingPeer && pendingPeer.id === peer.id) {
           setHandshakeDiag(`ICE: ${ics} · Conn: ${cs} · Offer: ${summarizeCandidates(peer.pc.localDescription && peer.pc.localDescription.sdp)}`);
+          refreshDebugPanel(peer.pc, peer.dc);
           if (cs === 'failed' || ics === 'failed') {
             document.getElementById('handshakeTitle').textContent = 'Connection failed';
             document.getElementById('handshakeStatus').textContent = 'ICE could not reach the guest phone.';
-            showHandshakeError('ICE failed. Ensure both phones have STUN assist enabled and are NOT on a guest Wi-Fi with client isolation (or try a phone hotspot).');
+            document.getElementById('handshakeDebugDetails').open = true;
+            showHandshakeError('ICE failed. Open "Debug: candidate IPs & ICE stats" below and tap Copy Debug to inspect the exact addresses.');
           }
         }
         if (cs === 'disconnected' || cs === 'failed' || cs === 'closed') {
@@ -1903,10 +1985,12 @@
               const ics = hostPc.iceConnectionState;
               const cs = hostPc.connectionState;
               setHandshakeDiag(`ICE: ${ics} · Conn: ${cs} · Answer: ${summarizeCandidates(hostPc.localDescription && hostPc.localDescription.sdp)}`);
+              refreshDebugPanel(hostPc, hostDc);
               if (cs === 'failed' || ics === 'failed') {
                 document.getElementById('handshakeTitle').textContent = 'Connection failed';
                 document.getElementById('handshakeStatus').textContent = 'ICE could not reach the host phone.';
-                showHandshakeError('ICE failed. Ensure both phones have STUN assist enabled and are NOT on a guest Wi-Fi with client isolation (or try a phone hotspot).');
+                document.getElementById('handshakeDebugDetails').open = true;
+                showHandshakeError('ICE failed. Open "Debug: candidate IPs & ICE stats" below and tap Copy Debug to inspect the exact addresses.');
               }
             }
           };
@@ -1922,6 +2006,7 @@
 
           showQRCode(packed);
           setHandshakeDiag(`Answer: ${summarizeCandidates(hostPc.localDescription.sdp)}`);
+          refreshDebugPanel(hostPc, hostDc);
           document.getElementById('scanSection').classList.add('hidden');
           document.getElementById('handshakeTitle').textContent = 'Step 2: Show Answer QR to Host';
           document.getElementById('handshakeStatus').textContent = 'Have the host scan this code to finish connecting.';
@@ -1935,6 +2020,7 @@
           document.getElementById('handshakeStatus').textContent = 'Establishing direct P2P DataChannel…';
           setHandshakeDiag(`Remote answer: ${summarizeCandidates(desc.sdp)}`);
           await pendingPeer.pc.setRemoteDescription(desc);
+          refreshDebugPanel(pendingPeer.pc, pendingPeer.dc);
         } else {
           showHandshakeError(`Expected ${mode === 'guest' ? 'an Offer' : 'an Answer'} code, got "${desc.type}".`);
         }
