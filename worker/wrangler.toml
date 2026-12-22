@@ -1,0 +1,13 @@
+name = "couchlink-relay"
+main = "src/index.js"
+compatibility_date = "2026-04-01"
+
+[durable_objects]
+bindings = [
+  { name = "ROOMS", class_name = "GameRoom" }
+]
+
+# SQLite-backed Durable Objects are required on the Workers Free plan.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameRoom"]
